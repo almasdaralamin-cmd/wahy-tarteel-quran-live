@@ -1,0 +1,6 @@
+{
+  "name": "وحي ترتيل",
+  "description": "تطبيق قرآن كريم متكامل باللغة العربية واتجاه من اليمين إلى اليسار (RTL)، يعمل بمبدأ Offline-First مع التجويد الملون، الخريطة الذهنية للسور، المتشابهات اللفظية، محرك التسميع الذكي، متابعة الورد والإتقان، والمكتبة الشرعية الشاملة.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,25 @@
+<resources>
+    <string name="app_name">وحي ترتيل</string>
+    <string name="nav_mushaf">المصحف</string>
+    <string name="nav_recitation">التسميع</string>
+    <string name="nav_wird">الورد</string>
+    <string name="nav_library">المكتبة</string>
+    <string name="content_desc_app_logo">شعار تطبيق وحي ترتيل</string>
+    <string name="content_desc_mind_map">الخريطة الذهنية للسورة</string>
+    <string name="content_desc_tajweed">تفعيل أو إيقاف ألوان التجويد</string>
+    <string name="content_desc_theme_toggle">التبديل بين الوضع النهاري والليلي</string>
+    <string name="content_desc_index">الفهرس والبحث</string>
+    <string name="content_desc_voice_search">البحث الصوتي في القرآن الكريم</string>
+    <string name="content_desc_riwayah">تغيير الرواية والمصحف</string>
+    <string name="content_desc_play_audio">تشغيل التلاوة</string>
+    <string name="content_desc_pause_audio">إيقاف التلاوة مؤقتاً</string>
+    <string name="content_desc_stop_audio">إيقاف التلاوة</string>
+    <string name="content_desc_mic_start">بدء التسميع الصوتي</string>
+    <string name="content_desc_mic_stop">إيقاف التسميع الصوتي</string>
+    <string name="content_desc_hint">إظهار تلميح للكلمة التالية</string>
+    <string name="content_desc_bookmark">حفظ فاصل القراءة</string>
+    <string name="content_desc_share">مشاركة الآية</string>
+    <string name="content_desc_library_header">مكتبة وحي ترتيل الإسلامية</string>
+    <string name="content_desc_recitation_header">خلفية محراب التسميع</string>
+    <string name="content_desc_pattern_banner">زخرفة قرآنية إسلامية</string>
+</resources>
