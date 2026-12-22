@@ -32,11 +32,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FindInPage
+import androidx.compose.material.icons.filled.HistoryEdu
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
@@ -71,13 +74,13 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.audio.ArabicFuzzyMatcher
 import com.example.audio.SpeechEngineState
 import com.example.data.QuranCatalogData
 import com.example.data.RecitationErrorEntity
@@ -98,10 +101,14 @@ fun RecitationScreen(
     speechState: SpeechEngineState,
     errors: List<RecitationErrorEntity>,
     onSelectPage: (Int) -> Unit,
+    onStartMistakesReview: () -> Unit,
+    onToggleAutoJump: () -> Unit,
+    onStartVoiceAutoJump: () -> Unit,
     onToggleHideAyahs: () -> Unit,
     onPeekAyah: (Int?) -> Unit,
     onToggleVoiceRecitation: () -> Unit,
     onSimulateNextWord: () -> Unit,
+    onToggleFirstLetterHint: () -> Unit,
     onRevealHint: () -> Unit,
     onManualCheckText: (String) -> Unit,
     onDismissMutashabihaAlert: () -> Unit,
@@ -117,10 +124,16 @@ fun RecitationScreen(
     var showMicRationaleDialog by remember { mutableStateOf(false) }
     var micDeniedMessage by remember { mutableStateOf<String?>(null) }
 
-    // Subtle haptic feedback pulse whenever a word is confirmed or smart backtrack occurs
+    // Subtle haptic feedback pulse when a word is confirmed or smart backtrack occurs
     LaunchedEffect(uiState.hapticPulseId) {
         if (uiState.hapticPulseId > 0) {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
+    // Silent mistake alert vibration pulse when a word is skipped or paused
+    LaunchedEffect(uiState.hapticErrorPulseId) {
+        if (uiState.hapticErrorPulseId > 0) {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         }
     }
 
@@ -152,10 +165,17 @@ fun RecitationScreen(
         }
     }
 
+    val autoJumpPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) onStartVoiceAutoJump()
+    }
+
     val totalWords = uiState.words.size.coerceAtLeast(1)
     val revealedCount = uiState.words.count { it.revealed }
     val progress = (revealedCount.toFloat() / totalWords.toFloat()).coerceIn(0f, 1f)
     val surahInfo = remember(uiState.selectedPage) { QuranCatalogData.surahForPage(uiState.selectedPage) }
+    val unresolvedCount = remember(errors) { errors.count { !it.resolved } }
     var testInput by remember { mutableStateOf("") }
 
     LazyColumn(
@@ -201,12 +221,16 @@ fun RecitationScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "التسميع الذكي",
+                                text = if (uiState.reviewMistakesMode) "مراجعة أخطائي" else "التسميع الذكي",
                                 style = MaterialTheme.typography.titleLarge,
                                 color = Color(0xFFECE6D8)
                             )
                             Text(
-                                text = "سورة ${surahInfo.nameArabic} • صفحة ${uiState.selectedPage.toEasternArabicDigits()}",
+                                text = if (uiState.reviewMistakesMode) {
+                                    "آيات التثبيت والمراجعة المركّزة"
+                                } else {
+                                    "سورة ${surahInfo.nameArabic} • صفحة ${uiState.selectedPage.toEasternArabicDigits()}"
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = Color(0xFFD7B66E)
                             )
@@ -217,30 +241,18 @@ fun RecitationScreen(
                         ) {
                             Icon(
                                 Icons.Default.Analytics,
-                                contentDescription = "تقرير مواضع النسيان",
+                                contentDescription = "سجل الأخطاء ومواضع النسيان",
                                 tint = Color(0xFFD7B66E)
                             )
                         }
                     }
 
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = speechState.modeLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFC2EEDC),
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = "${(progress * 100).toInt().toEasternArabicDigits()}٪",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = Color(0xFFD7B66E)
-                            )
-                        }
+                        Text(
+                            text = speechState.modeLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFC2EEDC)
+                        )
                         LinearProgressIndicator(
                             progress = { progress },
                             color = Color(0xFF5EC29E),
@@ -255,22 +267,44 @@ fun RecitationScreen(
             }
         }
 
-        // Quick Page Selector Chips
+        // Quick Page Selector Chips + Mistakes Review + Voice Auto-Jump
         item {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                FilterChip(
+                    selected = uiState.reviewMistakesMode,
+                    onClick = onStartMistakesReview,
+                    leadingIcon = {
+                        Icon(Icons.Default.HistoryEdu, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    label = {
+                        Text(
+                            if (unresolvedCount > 0) "مراجعة أخطائي (${unresolvedCount.toEasternArabicDigits()})" else "مراجعة أخطائي",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    },
+                    modifier = Modifier.testTag("recitation_mistakes_review_chip")
+                )
+                FilterChip(
+                    selected = uiState.autoJumpEnabled,
+                    onClick = onToggleAutoJump,
+                    leadingIcon = {
+                        Icon(Icons.Default.FindInPage, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    label = { Text("انتقال تلقائي", style = MaterialTheme.typography.labelSmall) },
+                    modifier = Modifier.testTag("recitation_auto_jump_chip")
+                )
                 listOf(
                     1 to "الفاتحة",
                     2 to "البقرة",
-                    4 to "البقرة ٢:٢٣",
                     518 to "سورة ق",
                     562 to "الملك",
                     604 to "المعوذات"
                 ).forEach { (p, label) ->
                     FilterChip(
-                        selected = uiState.selectedPage == p,
+                        selected = !uiState.reviewMistakesMode && uiState.selectedPage == p,
                         onClick = { onSelectPage(p) },
                         label = { Text(label, style = MaterialTheme.typography.labelSmall) },
                         modifier = Modifier.testTag("recitation_page_chip_$p")
@@ -328,17 +362,7 @@ fun RecitationScreen(
             }
         }
 
-        // Stats Mini-Cards
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                RecitationStatPill("إتقان فوري", uiState.correctFirstTryCount, CorrectGreen, Modifier.weight(1f))
-                RecitationStatPill("مواضع توقف", uiState.mistakesCount, MistakeRed, Modifier.weight(1f))
-                RecitationStatPill("تلميحات", uiState.hintsCount, HintAmber, Modifier.weight(1f))
-            }
-        }
+        // Calm Tarteel-style UI: live numeric accuracy % and stat pills are intentionally hidden during recitation
 
         // Interactive Hidden-Ayah Recitation Canvas
         item {
@@ -404,6 +428,7 @@ fun RecitationScreen(
                             ) {
                                 ayahWords.forEach { w ->
                                     val showWord = !uiState.hideAyahs || w.revealed || peeking
+                                    val showFirstLetter = !showWord && uiState.firstLetterHintIndex == w.globalIndex
                                     val bgColor = when {
                                         w.globalIndex == uiState.cursorIndex -> MaterialTheme.colorScheme.primaryContainer
                                         w.hinted -> HintAmber.copy(alpha = 0.16f)
@@ -429,10 +454,18 @@ fun RecitationScreen(
                                             .padding(horizontal = 8.dp, vertical = 3.dp)
                                     ) {
                                         Text(
-                                            text = if (showWord) w.word else "•••",
+                                            text = when {
+                                                showWord -> w.word
+                                                showFirstLetter -> "${ArabicFuzzyMatcher.firstLetterDisplay(w.word)}••"
+                                                else -> "•••"
+                                            },
                                             fontFamily = mushafFont,
                                             fontSize = 22.sp,
-                                            color = if (showWord) textColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                            color = when {
+                                                showWord -> textColor
+                                                showFirstLetter -> HintAmber.copy(alpha = 0.72f)
+                                                else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                            }
                                         )
                                     }
                                 }
@@ -503,11 +536,25 @@ fun RecitationScreen(
                         )
                     }
 
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        OutlinedButton(
+                            onClick = onToggleFirstLetterHint,
+                            enabled = !uiState.sessionCompleted && uiState.words.isNotEmpty(),
+                            modifier = Modifier.testTag("recitation_first_letter_hint_button")
+                        ) {
+                            Icon(
+                                Icons.Default.TextFields,
+                                contentDescription = "إظهار أول حرف باهت",
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("حرف أول")
+                        }
+
                         OutlinedButton(
                             onClick = onRevealHint,
                             enabled = !uiState.sessionCompleted && uiState.words.isNotEmpty(),
@@ -518,7 +565,7 @@ fun RecitationScreen(
                                 contentDescription = stringResource(R.string.content_desc_hint),
                                 modifier = Modifier.size(18.dp)
                             )
-                            Spacer(Modifier.width(6.dp))
+                            Spacer(Modifier.width(4.dp))
                             Text("تلميح")
                         }
 
@@ -540,17 +587,27 @@ fun RecitationScreen(
                         }
                     }
 
-                    TextButton(
-                        onClick = onSimulateNextWord,
-                        enabled = !uiState.sessionCompleted && uiState.words.isNotEmpty(),
-                        modifier = Modifier.testTag("recitation_simulate_word_button")
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "معاينة الكلمة التالية",
-                            style = MaterialTheme.typography.labelMedium
-                        )
+                        TextButton(
+                            onClick = { autoJumpPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                            modifier = Modifier.testTag("recitation_voice_auto_jump_button")
+                        ) {
+                            Icon(Icons.Default.FindInPage, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("انتقال صوتي بالآية", style = MaterialTheme.typography.labelMedium)
+                        }
+                        TextButton(
+                            onClick = onSimulateNextWord,
+                            enabled = !uiState.sessionCompleted && uiState.words.isNotEmpty(),
+                            modifier = Modifier.testTag("recitation_simulate_word_button")
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("معاينة الكلمة التالية", style = MaterialTheme.typography.labelMedium)
+                        }
                     }
 
                     Row(
@@ -660,38 +717,6 @@ private fun MicPermissionRationaleDialog(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun RecitationStatPill(
-    label: String,
-    value: Int,
-    color: Color,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        color = color.copy(alpha = 0.11f),
-        shape = RoundedCornerShape(14.dp),
-        modifier = modifier
-    ) {
-        Column(
-            modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = value.toEasternArabicDigits(),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = color
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
         }
     }
 }

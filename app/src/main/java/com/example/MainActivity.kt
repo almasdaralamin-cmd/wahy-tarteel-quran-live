@@ -74,6 +74,7 @@ private fun WahyTarteelAppRoot(viewModel: MainViewModel) {
     val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
     val reflections by viewModel.reflections.collectAsStateWithLifecycle()
     val recitationErrors by viewModel.recitationErrors.collectAsStateWithLifecycle()
+    val weakAyahKeys by viewModel.weakAyahKeys.collectAsStateWithLifecycle()
     val wirdGoals by viewModel.wirdGoals.collectAsStateWithLifecycle()
     val dailyStats by viewModel.dailyStats.collectAsStateWithLifecycle()
 
@@ -142,6 +143,7 @@ private fun WahyTarteelAppRoot(viewModel: MainViewModel) {
                     audioState = audioState,
                     bookmarks = bookmarks,
                     reflections = reflections,
+                    weakAyahKeys = weakAyahKeys,
                     onToggleFullScreen = viewModel::toggleFullScreenReading,
                     onToggleDarkMode = viewModel::toggleDarkMode,
                     onToggleTajweed = viewModel::toggleTajweed,
@@ -153,7 +155,7 @@ private fun WahyTarteelAppRoot(viewModel: MainViewModel) {
                         }
                         viewModel.setFontScale(next)
                     },
-                    onPageChange = viewModel::loadMushafPage,
+                    onPageChange = { p -> viewModel.loadMushafPage(p) },
                     onWordTap = viewModel::onWordTapped,
                     onAyahTap = viewModel::openAyahActions,
                     onShowOverflowSheet = viewModel::setShowOverflowSheet,
@@ -191,6 +193,7 @@ private fun WahyTarteelAppRoot(viewModel: MainViewModel) {
                     onSelectJuz = viewModel::navigateToJuz,
                     onSearchQueryChange = viewModel::updateSearchQuery,
                     onVoiceSearchStart = viewModel::startVoiceSearch,
+                    onStartVoiceAutoJump = { viewModel.startVoiceAutoJump(fromMushaf = true) },
                     onClearToast = viewModel::clearStatusToast
                 )
 
@@ -198,11 +201,15 @@ private fun WahyTarteelAppRoot(viewModel: MainViewModel) {
                     uiState = recitationState,
                     speechState = speechState,
                     errors = recitationErrors,
-                    onSelectPage = viewModel::loadRecitationPage,
+                    onSelectPage = { p -> viewModel.loadRecitationPage(p) },
+                    onStartMistakesReview = viewModel::loadMistakesReviewSession,
+                    onToggleAutoJump = viewModel::toggleAutoJumpMode,
+                    onStartVoiceAutoJump = { viewModel.startVoiceAutoJump(fromMushaf = false) },
                     onToggleHideAyahs = viewModel::toggleHideAyahs,
                     onPeekAyah = viewModel::setPeekAyah,
                     onToggleVoiceRecitation = viewModel::toggleVoiceRecitation,
                     onSimulateNextWord = viewModel::simulateNextWord,
+                    onToggleFirstLetterHint = viewModel::toggleFirstLetterHint,
                     onRevealHint = viewModel::revealHintWord,
                     onManualCheckText = viewModel::processPartialTranscript,
                     onDismissMutashabihaAlert = viewModel::dismissMutashabihaAlert,

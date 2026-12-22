@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
+import com.example.audio.AudioRecitationPlayer
 import com.example.data.AyahItem
 import com.example.data.BookmarkEntity
 import com.example.data.IndexedMutashabihaEntry
@@ -573,13 +574,19 @@ fun RepeatRangeDialog(
                     }
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("عدد التكرار:")
+                    Text("التكرار:")
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(2, 3, 5, 10).forEach { c ->
+                        listOf(
+                            1 to "١",
+                            3 to "٣",
+                            5 to "٥",
+                            AudioRecitationPlayer.CONTINUOUS_REPEAT to "مستمر"
+                        ).forEach { (c, lbl) ->
                             FilterChip(
                                 selected = repeatCount == c,
                                 onClick = { repeatCount = c },
-                                label = { Text("${c.toEasternArabicDigits()}x") }
+                                label = { Text(lbl) },
+                                modifier = Modifier.testTag(if (c == AudioRecitationPlayer.CONTINUOUS_REPEAT) "repeat_chip_continuous" else "repeat_chip_$c")
                             )
                         }
                     }

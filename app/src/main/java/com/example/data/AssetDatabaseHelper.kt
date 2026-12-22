@@ -430,6 +430,121 @@ class AssetDatabaseHelper(private val context: Context) {
         return matches
     }
 
+    private data class NormalizedAyahIndexEntry(
+        val surah: Int,
+        val ayah: Int,
+        val rawText: String,
+        val normalizedText: String,
+        val tokens: List<String>
+    )
+
+    @Volatile
+    private var ayahSearchIndex: List<NormalizedAyahIndexEntry>? = null
+
+    private fun ensureAyahSearchIndex(): List<NormalizedAyahIndexEntry> {
+        ayahSearchIndex?.let { return it }
+        synchronized(lock) {
+            ayahSearchIndex?.let { return it }
+            val wordsDb = getReadableDb(DB_WORDS)
+            val built = mutableListOf<NormalizedAyahIndexEntry>()
+            var currentKey: Pair<Int, Int>? = null
+            val buffer = mutableListOf<String>()
+
+            fun flush() {
+                val key = currentKey ?: return
+                if (buffer.isEmpty()) return
+                val raw = buffer.joinToString(" ")
+                val tokens = buffer.map { com.example.audio.ArabicFuzzyMatcher.normalize(it) }.filter { it.isNotEmpty() }
+                built.add(
+                    NormalizedAyahIndexEntry(
+                        surah = key.first,
+                        ayah = key.second,
+                        rawText = raw,
+                        normalizedText = tokens.joinToString(" "),
+                        tokens = tokens
+                    )
+                )
+            }
+
+            wordsDb.rawQuery("SELECT surah, ayah, text FROM words ORDER BY id ASC", null).use { c ->
+                while (c.moveToNext()) {
+                    val s = c.getInt(0)
+                    val a = c.getInt(1)
+                    val t = c.getString(2).orEmpty()
+                    if (t.startsWith('\u06dd')) continue
+                    val key = s to a
+                    if (currentKey != null && currentKey != key) {
+                        flush()
+                        buffer.clear()
+                    }
+                    currentKey = key
+                    buffer.add(t)
+                }
+                flush()
+            }
+            ayahSearchIndex = built
+            return built
+        }
+    }
+
+    /**
+     * Auto-Jump lookup: given 3+ spoken Arabic words from anywhere in the Quran,
+     * returns the best-matching AyahItem with its exact page number from the 1421 AH layout DB.
+     */
+    fun findAyahBySpokenPhrase(rawSpoken: String): AyahItem? {
+        val queryTokens = com.example.audio.ArabicFuzzyMatcher.normalizeSpokenTokens(rawSpoken)
+        if (queryTokens.size < 3) return null
+        val queryPhrase = queryTokens.joinToString(" ")
+        val index = ensureAyahSearchIndex()
+
+        // 1. Exact normalized substring match (fastest & highest confidence)
+        val exactHit = index.firstOrNull { it.normalizedText.contains(queryPhrase) }
+        if (exactHit != null) {
+            val page = getPageForAyah(exactHit.surah, exactHit.ayah) ?: 1
+            return AyahItem(
+                surahNumber = exactHit.surah,
+                ayahNumber = exactHit.ayah,
+                textUthmani = exactHit.rawText,
+                pageNumber = page,
+                juzNumber = QuranCatalogData.juzForPage(page),
+                hizbNumber = QuranCatalogData.hizbForPage(page)
+            )
+        }
+
+        // 2. Fuzzy sliding-window match (70% token match ratio across 3+ contiguous words)
+        var bestEntry: NormalizedAyahIndexEntry? = null
+        var bestScore = 0f
+        val qLen = queryTokens.size
+        for (entry in index) {
+            val tLen = entry.tokens.size
+            if (tLen < qLen) continue
+            for (start in 0..(tLen - qLen)) {
+                var hits = 0
+                for (k in 0 until qLen) {
+                    if (com.example.audio.ArabicFuzzyMatcher.isMatch(entry.tokens[start + k], queryTokens[k])) {
+                        hits++
+                    }
+                }
+                val score = hits.toFloat() / qLen.toFloat()
+                if (score > bestScore) {
+                    bestScore = score
+                    bestEntry = entry
+                }
+            }
+            if (bestScore >= 1f) break
+        }
+        if (bestEntry == null || bestScore < 0.70f) return null
+        val page = getPageForAyah(bestEntry.surah, bestEntry.ayah) ?: 1
+        return AyahItem(
+            surahNumber = bestEntry.surah,
+            ayahNumber = bestEntry.ayah,
+            textUthmani = bestEntry.rawText,
+            pageNumber = page,
+            juzNumber = QuranCatalogData.juzForPage(page),
+            hizbNumber = QuranCatalogData.hizbForPage(page)
+        )
+    }
+
     fun loadTafsir(tafsirId: String, surah: Int, ayah: Int): TafsirLookupResult? {
         val (dbName, title, refName) = when (tafsirId) {
             "mukhtasar" -> Triple(DB_TAFSIR_MUKHTASAR, "المختصر في التفسير", REF_MUKHTASAR)

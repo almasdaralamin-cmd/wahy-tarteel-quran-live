@@ -5,20 +5,57 @@ import com.example.data.TajweedRule
 import kotlin.math.min
 
 /**
- * Arabic text normalization, Huruf Muqatta'at spoken-form mapping,
- * flexible Levenshtein fuzzy matching (75% threshold), and Tajweed rule inference.
+ * Arabic text normalization reconciling Uthmani script with standard Arabic spelling,
+ * full Huruf Muqatta'at spoken-form conversion, and 70% Levenshtein fuzzy matching.
  */
 object ArabicFuzzyMatcher {
 
-    const val FUZZY_MATCH_THRESHOLD = 0.75f
+    const val FUZZY_MATCH_THRESHOLD = 0.70f
 
+    // Strips dagger alef (\u0670), standard diacritics (\u064B-\u065F), Quranic annotation marks
+    // (\u06D6-\u06ED), tatweel (\u0640), and superscript marks (\u0610-\u061A).
     private val diacriticsRegex = Regex("[\\u0610-\\u061A\\u064B-\\u065F\\u0670\\u06D6-\\u06ED\\u0640]")
     private val nonArabicWordRegex = Regex("[^\\u0621-\\u064A\\s]")
     private val tajweedTagRegex = Regex("<tajweed\\s+class=([a-zA-Z0-9_]+)>([^<]+)</tajweed>")
 
     /**
-     * Canonical mapping for spoken Huruf Muqatta'at (الحروف المقطعة) emitted as full letter names
-     * or compact forms by speech recognition.
+     * Explicit Uthmani-to-standard spelling dictionary (after diacritic/hamza stripping)
+     * so words with omitted/substituted alefs match speech recognition output accurately.
+     */
+    private val uthmaniToStandardMap: Map<String, String> = mapOf(
+        "صلوه" to "صلاه",
+        "زكوه" to "زكاه",
+        "حيوه" to "حياه",
+        "ربوا" to "ربا",
+        "مشكوه" to "مشكاه",
+        "نجوه" to "نجاه",
+        "غدوه" to "غداه",
+        "الرحمان" to "الرحمن",
+        "العلمين" to "العالمين",
+        "السموت" to "السماوات",
+        "الكتب" to "الكتاب",
+        "اسحق" to "اسحاق",
+        "اسمعيل" to "اسماعيل",
+        "ابرهم" to "ابراهيم",
+        "سليمن" to "سليمان",
+        "لقمن" to "لقمان",
+        "هرون" to "هارون",
+        "قرءان" to "قران",
+        "لاف" to "ايلاف",
+        "الصلوه" to "الصلاه",
+        "الزكوه" to "الزكاه",
+        "الحيوه" to "الحياه",
+        "الربوا" to "الربا",
+        "المشكوه" to "المشكاه",
+        "النجوه" to "النجاه",
+        "الغدوه" to "الغداه",
+        "القرءان" to "القران"
+    )
+
+    private val commonPrefixes = listOf("وبال", "وال", "فال", "بال", "كال", "لل", "ال", "و", "ف", "ب", "ل", "ك")
+
+    /**
+     * Canonical mapping for spoken Huruf Muqatta'at (single token).
      */
     private val muqattaatSingleTokenMap: Map<String, String> = mapOf(
         "قاف" to "ق",
@@ -55,7 +92,7 @@ object ArabicFuzzyMatcher {
     )
 
     /**
-     * Multi-token spoken sequences ordered longest-first so Android STT outputs
+     * Multi-token spoken sequences ordered longest-first so Android speech recognition outputs
      * like "الف لام ميم صاد" collapse cleanly into "المص".
      */
     private val muqattaatMultiTokenRules: List<Pair<List<String>, String>> = listOf(
@@ -93,14 +130,27 @@ object ArabicFuzzyMatcher {
             .trim()
     }
 
+    private fun canonicalizeUthmani(token: String): String {
+        uthmaniToStandardMap[token]?.let { return it }
+        for (prefix in commonPrefixes) {
+            if (token.startsWith(prefix) && token.length > prefix.length + 2) {
+                val stem = token.removePrefix(prefix)
+                uthmaniToStandardMap[stem]?.let { return prefix + it }
+            }
+        }
+        return token
+    }
+
     fun normalize(input: String): String {
         val base = normalizeBase(input)
-        return muqattaatSingleTokenMap[base] ?: base
+        val muqattaat = muqattaatSingleTokenMap[base]
+        if (muqattaat != null) return muqattaat
+        return canonicalizeUthmani(base)
     }
 
     /**
-     * Splits raw spoken text, normalizes Arabic letters & diacritics, and collapses
-     * spoken Huruf Muqatta'at (both multi-word and single-word forms).
+     * Splits raw spoken text, normalizes Arabic letters & Uthmani spellings, and collapses
+     * spoken Huruf Muqatta'at (multi-word forms first, then single-word forms).
      */
     fun normalizeSpokenTokens(rawText: String): List<String> {
         val rawTokens = splitWords(rawText)
@@ -134,16 +184,11 @@ object ArabicFuzzyMatcher {
                 i += matchedRule.first.size
             } else {
                 val single = rawTokens[i]
-                result.add(muqattaatSingleTokenMap[single] ?: single)
+                result.add(muqattaatSingleTokenMap[single] ?: canonicalizeUthmani(single))
                 i++
             }
         }
         return result
-    }
-
-    fun normalizeMuqattaatToken(token: String): String {
-        val norm = normalize(token)
-        return muqattaatSingleTokenMap[norm] ?: norm
     }
 
     fun splitWords(text: String): List<String> {
@@ -183,29 +228,14 @@ object ArabicFuzzyMatcher {
     }
 
     private fun normalizeExpandedDaggerAlef(input: String): String {
-        val expanded = input
-            .replace("\u0670", "ا")
-            .replace(diacriticsRegex, "")
-            .replace("ٱ", "ا")
-            .replace("أ", "ا")
-            .replace("إ", "ا")
-            .replace("آ", "ا")
-            .replace("ة", "ه")
-            .replace("ى", "ي")
-            .replace("ؤ", "و")
-            .replace("ئ", "ي")
-            .replace("ء", "")
-            .replace(nonArabicWordRegex, "")
-            .trim()
-        return muqattaatSingleTokenMap[expanded] ?: expanded
+        val base = normalizeBase(input.replace("\u0670", "ا"))
+        return muqattaatSingleTokenMap[base] ?: canonicalizeUthmani(base)
     }
 
     /**
-     * Flexible Arabic phonetic matching:
-     * - Normalizes diacritics, hamza variants, and Huruf Muqatta'at (قاف->ق، صاد->ص، نون->ن، etc.).
-     * - Handles Uthmani dagger alef (\u0670) vs Imla'i alef (e.g., مَٰلِكِ/مالك, صِرَٰطَ/صراط).
-     * - Uses 75% Levenshtein similarity threshold for words of length >= 3, and exact match
-     *   for 1–2 letter tokens (like "قُل" / "هُوَ" / "ق") so short words match accurately.
+     * Zero-lag Arabic phonetic matching with 70% Levenshtein threshold,
+     * Uthmani-to-standard mapping (صلوه->صلاه، العلمين->العالمين، الكتب->الكتاب، إلخ),
+     * dagger-alef compatibility, and Huruf Muqatta'at conversion.
      */
     fun isMatch(expectedRaw: String, spokenRaw: String): Boolean {
         val a = normalize(expectedRaw)
@@ -217,16 +247,29 @@ object ArabicFuzzyMatcher {
         val bExp = normalizeExpandedDaggerAlef(spokenRaw)
         if (aExp == b || a == bExp || aExp == bExp) return true
 
-        if (minOf(a.length, b.length) <= 2 && minOf(aExp.length, bExp.length) <= 2) {
+        if (minOf(a.length, b.length) == 1 && minOf(aExp.length, bExp.length) == 1) {
             return false
         }
         return similarity(a, b) >= FUZZY_MATCH_THRESHOLD ||
             similarity(aExp, bExp) >= FUZZY_MATCH_THRESHOLD
     }
 
-    /**
-     * Builds Tajweed-annotated word tokens using rule-based phonetic tagging.
-     */
+    fun isShortWord(raw: String): Boolean {
+        return normalize(raw).length <= 2
+    }
+
+    fun firstLetterDisplay(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val firstBase = trimmed.firstOrNull { ch ->
+            ch in '\u0621'..'\u064A' || ch == 'ٱ'
+        } ?: return trimmed.take(1)
+        return when (firstBase) {
+            'ٱ', 'أ', 'إ', 'آ' -> "ا"
+            else -> firstBase.toString()
+        }
+    }
+
     fun buildTajweedWords(textUthmani: String, tajweedHtml: String?): List<AyahWord> {
         val plainWords = splitWords(textUthmani)
         if (!tajweedHtml.isNullOrBlank()) {

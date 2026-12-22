@@ -19,21 +19,19 @@ data class RecitationStepUpdate(
     val missedEvents: List<MissedWordEvent>,
     val feedback: String,
     val completed: Boolean,
-    val backtracked: Boolean = false
+    val backtracked: Boolean = false,
+    val hadSkipError: Boolean = false
 )
 
 /**
- * Pure Kotlin real-time recitation matcher:
- * - Uses ArabicFuzzyMatcher (75% Levenshtein, diacritic/hamza normalization, Huruf Muqatta'at).
- * - 5-word lookahead window from current cursor ([cursorIndex, cursorIndex + 4]).
- * - Reveals a word when EITHER:
- *     (a) it matches across 2 consecutive partial results, OR
- *     (b) 2 consecutive words starting at cursorIndex match together inside the same partial
- *         (allowing swift reveal of short words like "قُل" and "هُوَ").
- * - Consumed-prefix tracking prevents cumulative ASR partials from re-matching confirmed tokens
- *   against future repeated words.
- * - Smart Backtrack: when the reciter repeats from the start (or earlier word) of the current ayah,
- *   the cursor smoothly rewinds within that ayah without logging false errors.
+ * Zero-Lag real-time recitation matcher:
+ * - Uses ArabicFuzzyMatcher (70% Levenshtein + Uthmani/standard normalization + Huruf Muqatta'at).
+ * - Immediately reveals the current word on the FIRST matching partial/final result (zero-lag).
+ * - 5-word lookahead window: short words (<= 2 letters like "قُل", "هُوَ") skipped when the next
+ *   word is spoken are auto-revealed cleanly without false mistakes.
+ * - Longer skipped words mark a mistake, emit a missed event, and trigger a subtle haptic alert.
+ * - Smart Backtrack: repeating 2+ consecutive words from earlier in the current ayah rewinds
+ *   smoothly without logging any errors.
  */
 class RealTimeRecitationTracker(
     initialWords: List<RecitationWordState>,
@@ -42,17 +40,14 @@ class RealTimeRecitationTracker(
 ) {
     companion object {
         const val DEFAULT_WINDOW_SIZE = 5
-        const val DEFAULT_REQUIRED_STABLE_PARTIALS = 2
+        const val DEFAULT_REQUIRED_STABLE_PARTIALS = 1 // Zero-Lag instant reveal
     }
 
     private val words: MutableList<RecitationWordState> = initialWords.toMutableList()
     var cursorIndex: Int = 0
         private set
 
-    private val consecutiveHits = mutableMapOf<Int, Int>()
-    private val matchedTokenOffset = mutableMapOf<Int, Int>()
     private val recordedForgetfulnessIndices = mutableSetOf<Int>()
-
     private var consumedPrefix: List<String> = emptyList()
 
     var correctFirstTryCount: Int = 0
@@ -83,7 +78,11 @@ class RealTimeRecitationTracker(
         return 0 to spokenTokens
     }
 
-    private fun trySmartBacktrackInCurrentAyah(unconsumed: List<String>, rawPartial: String, spokenTokens: List<String>, prefixOffset: Int): RecitationStepUpdate? {
+    private fun trySmartBacktrackInCurrentAyah(
+        unconsumed: List<String>,
+        spokenTokens: List<String>,
+        prefixOffset: Int
+    ): RecitationStepUpdate? {
         if (cursorIndex <= 0 || cursorIndex >= words.size || unconsumed.size < 2) return null
 
         val currentAyah = words[cursorIndex].ayahNumber
@@ -94,7 +93,6 @@ class RealTimeRecitationTracker(
 
         if (cursorIndex - ayahStart < 2) return null
 
-        // Check if unconsumed tokens match >= 2 consecutive words starting from ayahStart (or earlier in current ayah)
         for (startIdx in ayahStart until cursorIndex) {
             if (startIdx + 1 >= cursorIndex) continue
             val firstMatches = ArabicFuzzyMatcher.isMatch(words[startIdx].word, unconsumed[0])
@@ -111,8 +109,6 @@ class RealTimeRecitationTracker(
                 for (k in startIdx until newCursor) {
                     words[k] = words[k].copy(revealed = true)
                 }
-                consecutiveHits.clear()
-                matchedTokenOffset.clear()
                 cursorIndex = newCursor
                 val newConsumedLen = (prefixOffset + matchedLen).coerceAtMost(spokenTokens.size)
                 consumedPrefix = spokenTokens.take(newConsumedLen)
@@ -133,7 +129,6 @@ class RealTimeRecitationTracker(
 
     fun onPartialResult(rawPartial: String): RecitationStepUpdate {
         val spokenTokens = ArabicFuzzyMatcher.normalizeSpokenTokens(rawPartial)
-
         if (spokenTokens.isEmpty() || cursorIndex >= words.size) {
             return RecitationStepUpdate(
                 words = currentWords(),
@@ -161,9 +156,8 @@ class RealTimeRecitationTracker(
 
         val windowEnd = minOf(words.size, cursorIndex + windowSize)
         val scanTokens = unconsumed.take(windowSize + 2)
-        val matchedThisPartial = linkedMapOf<Int, Int>()
+        val matchedThisPartial = linkedMapOf<Int, Int>() // wordIdx -> token end offset (exclusive)
 
-        // Sequential one-to-one alignment from start of unconsumed tokens onto [cursorIndex, windowEnd)
         var tokenPos = 0
         for (idx in cursorIndex until windowEnd) {
             val expected = words[idx].word
@@ -180,25 +174,18 @@ class RealTimeRecitationTracker(
             }
         }
 
-        // Smart Backtrack: if nothing in the forward 5-word window matched, check if reciter repeated current ayah
+        // Smart Backtrack if nothing in the forward 5-word window matched
         if (matchedThisPartial.isEmpty()) {
-            trySmartBacktrackInCurrentAyah(unconsumed, rawPartial, spokenTokens, prefixOffset)?.let { return it }
-        }
-
-        // Update consecutive stability counters strictly inside the current 5-word window
-        val activeWindowIndices = (cursorIndex until windowEnd).toSet()
-        consecutiveHits.keys.retainAll(activeWindowIndices)
-        matchedTokenOffset.keys.retainAll(activeWindowIndices)
-
-        for (idx in activeWindowIndices) {
-            val endOffset = matchedThisPartial[idx]
-            if (endOffset != null) {
-                consecutiveHits[idx] = (consecutiveHits[idx] ?: 0) + 1
-                matchedTokenOffset[idx] = endOffset
-            } else {
-                consecutiveHits[idx] = 0
-                matchedTokenOffset.remove(idx)
-            }
+            trySmartBacktrackInCurrentAyah(unconsumed, spokenTokens, prefixOffset)?.let { return it }
+            return RecitationStepUpdate(
+                words = currentWords(),
+                cursorIndex = cursorIndex,
+                newlyRevealedCount = 0,
+                newlyConfirmedIndices = emptyList(),
+                missedEvents = emptyList(),
+                feedback = "",
+                completed = cursorIndex >= words.size
+            )
         }
 
         val confirmedIndices = mutableListOf<Int>()
@@ -206,67 +193,49 @@ class RealTimeRecitationTracker(
         var newlyRevealed = 0
         var feedback = ""
         var consumeEndInScan = 0
+        var hadSkipError = false
 
-        val cursorPairMatched = cursorIndex + 1 < windowEnd &&
-            matchedThisPartial.containsKey(cursorIndex) &&
-            matchedThisPartial.containsKey(cursorIndex + 1)
-
-        if ((consecutiveHits[cursorIndex] ?: 0) >= requiredStablePartials || cursorPairMatched) {
-            while (cursorIndex < windowEnd) {
-                val isStable = (consecutiveHits[cursorIndex] ?: 0) >= requiredStablePartials
-                val partOfConsecutivePair = cursorPairMatched &&
-                    matchedThisPartial.containsKey(cursorIndex) &&
-                    (cursorIndex == confirmedIndices.firstOrNull()?.plus(1) || confirmedIndices.isEmpty() ||
-                        matchedThisPartial.containsKey(cursorIndex - 1))
-                if (!isStable && !partOfConsecutivePair) break
-
-                val w = words[cursorIndex]
-                words[cursorIndex] = w.copy(revealed = true)
-                confirmedIndices.add(cursorIndex)
-                newlyRevealed++
-                correctFirstTryCount++
-                consumeEndInScan = maxOf(consumeEndInScan, matchedTokenOffset[cursorIndex] ?: 0)
-                consecutiveHits.remove(cursorIndex)
-                matchedTokenOffset.remove(cursorIndex)
-                feedback = "مطابقة مؤكدة"
-                cursorIndex++
-            }
-        } else {
-            val stabilizedAhead = ((cursorIndex + 1) until windowEnd).firstOrNull { idx ->
-                (consecutiveHits[idx] ?: 0) >= requiredStablePartials
-            }
-            if (stabilizedAhead != null) {
-                for (skipIdx in cursorIndex until stabilizedAhead) {
+        for ((matchIdx, tokenEnd) in matchedThisPartial) {
+            if (matchIdx < cursorIndex) continue
+            // Handle any skipped gap before matchIdx (short words auto-reveal silently;
+            // non-short skipped words flag a mistake + emit a silent haptic alert).
+            if (matchIdx > cursorIndex) {
+                for (skipIdx in cursorIndex until matchIdx) {
                     val sw = words[skipIdx]
-                    words[skipIdx] = sw.copy(revealed = true, hadMistake = true)
-                    newlyRevealed++
-                    mistakesCount++
-                    consecutiveHits.remove(skipIdx)
-                    matchedTokenOffset.remove(skipIdx)
-                    missedEvents.add(
-                        MissedWordEvent(
-                            globalIndex = sw.globalIndex,
-                            surahNumber = sw.surahNumber,
-                            ayahNumber = sw.ayahNumber,
-                            expectedWord = sw.word,
-                            spokenText = rawPartial,
-                            errorType = "تخطي / نسيان"
+                    if (ArabicFuzzyMatcher.isShortWord(sw.word)) {
+                        words[skipIdx] = sw.copy(revealed = true)
+                        confirmedIndices.add(skipIdx)
+                        newlyRevealed++
+                        correctFirstTryCount++
+                    } else {
+                        words[skipIdx] = sw.copy(revealed = true, hadMistake = true)
+                        newlyRevealed++
+                        mistakesCount++
+                        hadSkipError = true
+                        missedEvents.add(
+                            MissedWordEvent(
+                                globalIndex = sw.globalIndex,
+                                surahNumber = sw.surahNumber,
+                                ayahNumber = sw.ayahNumber,
+                                expectedWord = sw.word,
+                                spokenText = rawPartial,
+                                errorType = "تخطي / نسيان"
+                            )
                         )
-                    )
+                    }
                 }
-                val hitWord = words[stabilizedAhead]
-                words[stabilizedAhead] = hitWord.copy(revealed = true)
-                confirmedIndices.add(stabilizedAhead)
-                newlyRevealed++
-                correctFirstTryCount++
-                consumeEndInScan = maxOf(consumeEndInScan, matchedTokenOffset[stabilizedAhead] ?: 0)
-                consecutiveHits.remove(stabilizedAhead)
-                matchedTokenOffset.remove(stabilizedAhead)
-                cursorIndex = stabilizedAhead + 1
-                feedback = "تمت إعادة المزامنة"
-            } else if (matchedThisPartial.isNotEmpty()) {
-                feedback = "جارٍ التحقق..."
+                cursorIndex = matchIdx
             }
+            val mw = words[cursorIndex]
+            words[cursorIndex] = mw.copy(revealed = true)
+            confirmedIndices.add(cursorIndex)
+            newlyRevealed++
+            correctFirstTryCount++
+            consumeEndInScan = maxOf(consumeEndInScan, tokenEnd)
+            cursorIndex++
+        }
+        if (hadSkipError) {
+            feedback = "تم تجاوز كلمة — أُضيفت إلى مراجعة أخطائي"
         }
 
         if (consumeEndInScan > 0) {
@@ -281,7 +250,8 @@ class RealTimeRecitationTracker(
             newlyConfirmedIndices = confirmedIndices,
             missedEvents = missedEvents,
             feedback = feedback,
-            completed = cursorIndex >= words.size
+            completed = cursorIndex >= words.size,
+            hadSkipError = hadSkipError
         )
     }
 
@@ -317,8 +287,6 @@ class RealTimeRecitationTracker(
             spokenText = "تلميح",
             errorType = "تردد / تلميح"
         )
-        consecutiveHits.remove(cursorIndex)
-        matchedTokenOffset.remove(cursorIndex)
         cursorIndex++
         return RecitationStepUpdate(
             words = currentWords(),
@@ -326,7 +294,7 @@ class RealTimeRecitationTracker(
             newlyRevealedCount = 1,
             newlyConfirmedIndices = listOf(target.globalIndex),
             missedEvents = listOf(missed),
-            feedback = "تم إظهار التلميح",
+            feedback = "",
             completed = cursorIndex >= words.size
         )
     }
@@ -335,8 +303,6 @@ class RealTimeRecitationTracker(
         if (cursorIndex >= words.size) {
             return RecitationStepUpdate(currentWords(), cursorIndex, 0, emptyList(), emptyList(), "", true)
         }
-        val wordText = words[cursorIndex].word
-        onPartialResult(wordText)
-        return onPartialResult(wordText)
+        return onPartialResult(words[cursorIndex].word)
     }
 }

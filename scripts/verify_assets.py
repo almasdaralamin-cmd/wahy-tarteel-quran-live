@@ -98,17 +98,24 @@ def main() -> int:
         if token not in engine_src:
             errors.append(f"SpeechRecitationEngine.kt missing required token: {token}")
 
-    # 6. ArabicFuzzyMatcher & RealTimeRecitationTracker checks
+    # 6. ArabicFuzzyMatcher, RealTimeRecitationTracker, AudioRecitationPlayer & Auto-Jump checks
     matcher_src = (ROOT / "app/src/main/java/com/example/audio/ArabicFuzzyMatcher.kt").read_text(encoding="utf-8")
-    for token in ["0.75f", "قاف", "صاد", "نون", "كهيعص", "عسق", "طسم"]:
+    for token in ["0.70f", "قاف", "صاد", "نون", "كهيعص", "عسق", "طسم", "صلوه", "العلمين", "الكتب"]:
         if token not in matcher_src:
             errors.append(f"ArabicFuzzyMatcher.kt missing required token: {token}")
 
     tracker_src = (ROOT / "app/src/main/java/com/example/audio/RealTimeRecitationTracker.kt").read_text(encoding="utf-8")
-    if "DEFAULT_WINDOW_SIZE = 5" not in tracker_src:
-        errors.append("RealTimeRecitationTracker.kt must use DEFAULT_WINDOW_SIZE = 5")
-    if "trySmartBacktrackInCurrentAyah" not in tracker_src:
-        errors.append("RealTimeRecitationTracker.kt missing Smart Backtrack")
+    for token in ["DEFAULT_WINDOW_SIZE = 5", "DEFAULT_REQUIRED_STABLE_PARTIALS = 1", "trySmartBacktrackInCurrentAyah", "hadSkipError"]:
+        if token not in tracker_src:
+            errors.append(f"RealTimeRecitationTracker.kt missing required token: {token}")
+
+    player_src = (ROOT / "app/src/main/java/com/example/audio/AudioRecitationPlayer.kt").read_text(encoding="utf-8")
+    if "CONTINUOUS_REPEAT" not in player_src:
+        errors.append("AudioRecitationPlayer.kt missing CONTINUOUS_REPEAT")
+
+    helper_src = (ROOT / "app/src/main/java/com/example/data/AssetDatabaseHelper.kt").read_text(encoding="utf-8")
+    if "findAyahBySpokenPhrase" not in helper_src:
+        errors.append("AssetDatabaseHelper.kt missing findAyahBySpokenPhrase")
 
     # 7. MainViewModel checks (Dispatchers.Default)
     vm_src = (ROOT / "app/src/main/java/com/example/ui/MainViewModel.kt").read_text(encoding="utf-8")

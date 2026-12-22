@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -84,6 +85,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.audio.AudioPlaybackState
+import com.example.audio.AudioRecitationPlayer
 import com.example.data.AudioReciter
 import com.example.data.AyahItem
 import com.example.data.BookmarkEntity
@@ -100,6 +102,7 @@ import com.example.data.UserPrefs
 import com.example.data.toEasternArabicDigits
 import com.example.ui.MushafUiState
 import com.example.ui.theme.AmiriFont
+import com.example.ui.theme.MistakeRed
 import com.example.ui.theme.WahyThemeExtras
 import com.example.ui.theme.rememberDigitalKhattFont
 import kotlinx.coroutines.delay
@@ -112,6 +115,7 @@ fun MushafScreen(
     audioState: AudioPlaybackState,
     bookmarks: List<BookmarkEntity>,
     reflections: List<ReflectionEntity>,
+    weakAyahKeys: Set<String> = emptySet(),
     onToggleFullScreen: () -> Unit,
     onToggleDarkMode: () -> Unit,
     onToggleTajweed: () -> Unit,
@@ -154,6 +158,7 @@ fun MushafScreen(
     onSelectJuz: (Int) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onVoiceSearchStart: () -> Unit,
+    onStartVoiceAutoJump: () -> Unit,
     onClearToast: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -172,6 +177,11 @@ fun MushafScreen(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) onVoiceSearchStart()
+    }
+    val autoJumpPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) onStartVoiceAutoJump()
     }
 
     var toastVisible by remember { mutableStateOf(false) }
@@ -316,6 +326,8 @@ fun MushafScreen(
                             mushafFont = mushafFont,
                             fontScale = userPrefs.fontScale,
                             mutashabihatAyahKeys = uiState.mutashabihatAyahKeys,
+                            weakAyahKeys = weakAyahKeys,
+                            highlightedAyahKey = uiState.highlightedAyahKey,
                             playingSurah = if (audioState.isPlaying) audioState.currentSurah else -1,
                             playingAyah = if (audioState.isPlaying) audioState.currentAyah else -1,
                             onWordTap = onWordTap,
@@ -365,8 +377,13 @@ fun MushafScreen(
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
+                                val repeatLabel = when {
+                                    audioState.remainingRepeats == AudioRecitationPlayer.CONTINUOUS_REPEAT -> " • تكرار مستمر"
+                                    audioState.remainingRepeats > 1 -> " • تكرار متبقٍ: ${audioState.remainingRepeats.toEasternArabicDigits()}"
+                                    else -> ""
+                                }
                                 Text(
-                                    text = audioState.reciterName + if (audioState.remainingRepeats > 1) " • تكرار متبقٍ: ${audioState.remainingRepeats}" else "",
+                                    text = audioState.reciterName + repeatLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
                                 )
@@ -458,6 +475,15 @@ fun MushafScreen(
                     subtitle = "${uiState.mutashabihatTotalCount.toEasternArabicDigits()} موضعاً موثقاً من ملفات الفهرس المرفقة",
                     tag = "overflow_mutashabihat_button",
                     onClick = onOpenMutashabihatDictionary
+                )
+
+                // Voice Auto-Jump by reciting 3+ words from any surah
+                OverflowActionRow(
+                    icon = Icons.Default.Mic,
+                    title = "انتقال صوتي بالآية",
+                    subtitle = "انطق ٣ كلمات من أي سورة للانتقال وتظليل الآية فوراً",
+                    tag = "overflow_auto_jump_button",
+                    onClick = { autoJumpPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) }
                 )
 
                 // Index & Search
@@ -739,6 +765,8 @@ private fun Exact15LineMushafPage(
     mushafFont: FontFamily,
     fontScale: Float,
     mutashabihatAyahKeys: Set<String>,
+    weakAyahKeys: Set<String>,
+    highlightedAyahKey: String?,
     playingSurah: Int,
     playingAyah: Int,
     onWordTap: (String) -> Unit,
@@ -839,6 +867,8 @@ private fun Exact15LineMushafPage(
                                 fontScale = fontScale,
                                 availableWidthDp = contentWidthDp.value,
                                 mutashabihatAyahKeys = mutashabihatAyahKeys,
+                                weakAyahKeys = weakAyahKeys,
+                                highlightedAyahKey = highlightedAyahKey,
                                 playingSurah = playingSurah,
                                 playingAyah = playingAyah,
                                 goldColor = goldText,
@@ -919,6 +949,8 @@ private fun MushafAyahLineRow(
     fontScale: Float,
     availableWidthDp: Float,
     mutashabihatAyahKeys: Set<String>,
+    weakAyahKeys: Set<String>,
+    highlightedAyahKey: String?,
     playingSurah: Int,
     playingAyah: Int,
     goldColor: androidx.compose.ui.graphics.Color,
@@ -947,11 +979,14 @@ private fun MushafAyahLineRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         line.words.forEach { word ->
+            val ayahKey = "${word.surah}:${word.ayah}"
             MushafLineWordToken(
                 word = word,
                 mushafFont = mushafFont,
                 fontSizeSp = lineFontSp,
-                hasMutashabihat = word.isAyahMarker && mutashabihatAyahKeys.contains("${word.surah}:${word.ayah}"),
+                hasMutashabihat = word.isAyahMarker && mutashabihatAyahKeys.contains(ayahKey),
+                isWeakAyah = weakAyahKeys.contains(ayahKey),
+                isHighlighted = highlightedAyahKey == ayahKey,
                 isPlaying = playingSurah == word.surah && playingAyah == word.ayah,
                 goldColor = goldColor,
                 onWordTap = { onWordTap(word.text) },
@@ -969,6 +1004,8 @@ private fun MushafLineWordToken(
     mushafFont: FontFamily,
     fontSizeSp: Float,
     hasMutashabihat: Boolean,
+    isWeakAyah: Boolean,
+    isHighlighted: Boolean,
     isPlaying: Boolean,
     goldColor: androidx.compose.ui.graphics.Color,
     onWordTap: () -> Unit,
@@ -1004,6 +1041,12 @@ private fun MushafLineWordToken(
             }
         }
     } else {
+        val wordBg = when {
+            isPlaying -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+            isHighlighted -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
+            isWeakAyah -> MistakeRed.copy(alpha = 0.11f)
+            else -> androidx.compose.ui.graphics.Color.Transparent
+        }
         Text(
             text = word.text,
             fontFamily = mushafFont,
@@ -1013,10 +1056,7 @@ private fun MushafLineWordToken(
             softWrap = false,
             modifier = Modifier
                 .clip(RoundedCornerShape(4.dp))
-                .background(
-                    if (isPlaying) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                    else androidx.compose.ui.graphics.Color.Transparent
-                )
+                .background(wordBg)
                 .combinedClickable(
                     onClick = onWordTap,
                     onLongClick = onAyahTap

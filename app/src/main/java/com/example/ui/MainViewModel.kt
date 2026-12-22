@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -55,6 +56,8 @@ data class MushafUiState(
     val currentPage: Int = 1,
     val pageLoadState: PageLoadState = PageLoadState.Loading,
     val mutashabihatAyahKeys: Set<String> = emptySet(),
+    val highlightedAyahKey: String? = null,
+    val autoJumpListening: Boolean = false,
     val fullScreenReading: Boolean = false,
     val showOverflowSheet: Boolean = false,
     val showQuickReviewSheet: Boolean = false,
@@ -85,6 +88,7 @@ data class RecitationUiState(
     val cursorIndex: Int = 0,
     val hideAyahs: Boolean = true,
     val peekAyahNumber: Int? = null,
+    val firstLetterHintIndex: Int? = null,
     val correctFirstTryCount: Int = 0,
     val mistakesCount: Int = 0,
     val hintsCount: Int = 0,
@@ -92,8 +96,11 @@ data class RecitationUiState(
     val activeMutashabihaAlert: IndexedMutashabihaEntry? = null,
     val lastSpokenFeedback: String = "",
     val drillModeActive: Boolean = false,
+    val reviewMistakesMode: Boolean = false,
+    val autoJumpEnabled: Boolean = false,
     val showMistakesReport: Boolean = false,
-    val hapticPulseId: Int = 0
+    val hapticPulseId: Int = 0,
+    val hapticErrorPulseId: Int = 0
 )
 
 data class LibraryUiState(
@@ -129,6 +136,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val recitationErrors: StateFlow<List<RecitationErrorEntity>> = repository.recitationErrors.stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
     )
+    val weakAyahKeys: StateFlow<Set<String>> = recitationErrors
+        .map { list ->
+            list.filter { !it.resolved }
+                .map { "${it.surahNumber}:${it.ayahNumber}" }
+                .toSet()
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
     val wirdGoals: StateFlow<List<WirdGoalEntity>> = repository.wirdGoals.stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
     )
@@ -212,12 +226,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _mushafState.update { it.copy(showQuickReviewSheet = show, showOverflowSheet = false) }
     }
 
-    fun loadMushafPage(page: Int) {
+    fun loadMushafPage(page: Int, preserveHighlight: Boolean = false) {
         val safePage = page.coerceIn(1, 604)
         _mushafState.update {
             it.copy(
                 currentPage = safePage,
                 pageLoadState = PageLoadState.Loading,
+                highlightedAyahKey = if (preserveHighlight) it.highlightedAyahKey else null,
                 showOverflowSheet = false
             )
         }
@@ -450,9 +465,78 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    /**
+     * Voice Auto-Jump: user speaks 3+ consecutive words from any surah,
+     * searches the bundled word index on Dispatchers.Default, jumps directly
+     * to that page and highlights the matched ayah.
+     */
+    fun startVoiceAutoJump(fromMushaf: Boolean) {
+        if (_mushafState.value.autoJumpListening) {
+            speechEngine.stopListening()
+            _mushafState.update { it.copy(autoJumpListening = false) }
+            return
+        }
+        var jumped = false
+        _mushafState.update {
+            it.copy(
+                showOverflowSheet = false,
+                autoJumpListening = true,
+                statusToast = if (fromMushaf) "انطق ٣ كلمات من أي آية للانتقال إليها..." else null
+            )
+        }
+        if (!fromMushaf) {
+            _recitationState.update { it.copy(lastSpokenFeedback = "انطق ٣ كلمات من أي آية للانتقال إليها تلقائياً...") }
+        }
+        speechEngine.startListening(
+            continuous = false,
+            onWords = { transcript, isFinal ->
+                if (jumped) return@startListening
+                viewModelScope.launch {
+                    val hit = withContext(Dispatchers.Default) {
+                        if (ArabicFuzzyMatcher.normalizeSpokenTokens(transcript).size < 3) null
+                        else assetDb.findAyahBySpokenPhrase(transcript)
+                    }
+                    if (hit != null && !jumped) {
+                        jumped = true
+                        speechEngine.stopListening()
+                        val surahName = QuranCatalogData.surahByNumber(hit.surahNumber).nameArabic
+                        val ayahKey = "${hit.surahNumber}:${hit.ayahNumber}"
+                        _mushafState.update {
+                            it.copy(
+                                autoJumpListening = false,
+                                highlightedAyahKey = ayahKey,
+                                statusToast = "انتقال تلقائي: سورة $surahName • آية ${hit.ayahNumber.toEasternArabicDigits()}"
+                            )
+                        }
+                        if (fromMushaf) {
+                            loadMushafPage(hit.pageNumber, preserveHighlight = true)
+                        } else {
+                            loadRecitationPage(hit.pageNumber, focusSurah = hit.surahNumber, focusAyah = hit.ayahNumber)
+                            _recitationState.update {
+                                it.copy(lastSpokenFeedback = "انتقلنا إلى سورة $surahName • آية ${hit.ayahNumber.toEasternArabicDigits()}")
+                            }
+                        }
+                    } else if (isFinal && !jumped) {
+                        _mushafState.update {
+                            it.copy(
+                                autoJumpListening = false,
+                                statusToast = if (fromMushaf) "لم يُعثر على موضع مطابق — انطق ٣ كلمات متتالية" else it.statusToast
+                            )
+                        }
+                        if (!fromMushaf) {
+                            _recitationState.update {
+                                it.copy(lastSpokenFeedback = "لم يُعثر على موضع مطابق — انطق ٣ كلمات متتالية")
+                            }
+                        }
+                    }
+                }
+            }
+        )
+    }
+
     // ==================== RECITATION ENGINE (DEVICE SPEECHRECOGNIZER ONLY) ====================
 
-    fun loadRecitationPage(page: Int) {
+    fun loadRecitationPage(page: Int, focusSurah: Int? = null, focusAyah: Int? = null) {
         val safePage = page.coerceIn(1, 604)
         viewModelScope.launch {
             val loaded = repository.loadPage(safePage)
@@ -460,8 +544,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 is PageLoadState.Success -> loaded.layout.ayahs
                 else -> emptyList()
             }
+            val startTargetIdx = if (focusSurah != null && focusAyah != null) {
+                ayahs.indexOfFirst { it.surahNumber == focusSurah && it.ayahNumber == focusAyah }
+                    .coerceAtLeast(0)
+            } else {
+                0
+            }
+            val trimmedAyahs = if (startTargetIdx > 0) ayahs.drop(startTargetIdx) else ayahs
             var idx = 0
-            val words = ayahs.flatMap { ayah ->
+            val words = trimmedAyahs.flatMap { ayah ->
                 ArabicFuzzyMatcher.splitWords(ayah.textUthmani).map { w ->
                     RecitationWordState(
                         word = w,
@@ -474,22 +565,98 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             recitationTracker = RealTimeRecitationTracker(words)
-            val firstMutashabiha = ayahs.firstOrNull()?.let {
+            val firstMutashabiha = trimmedAyahs.firstOrNull()?.let {
                 repository.getMutashabihatForAyah(it.surahNumber, it.ayahNumber).firstOrNull()
             }
             _recitationState.value = RecitationUiState(
                 selectedPage = safePage,
-                ayahs = ayahs,
+                ayahs = trimmedAyahs,
                 words = words,
                 cursorIndex = 0,
                 hideAyahs = true,
-                activeMutashabihaAlert = firstMutashabiha
+                activeMutashabihaAlert = firstMutashabiha,
+                autoJumpEnabled = _recitationState.value.autoJumpEnabled
+            )
+        }
+    }
+
+    /**
+     * Dedicated "مراجعة أخطائي" mode: tests the user ONLY on unresolved weak ayahs
+     * saved locally from previous skipped words, hints, or pauses.
+     */
+    fun loadMistakesReviewSession() {
+        val unresolved = recitationErrors.value.filter { !it.resolved }
+        if (unresolved.isEmpty()) {
+            _recitationState.update {
+                it.copy(lastSpokenFeedback = "سجلك خالٍ من الأخطاء حالياً")
+            }
+            return
+        }
+        viewModelScope.launch {
+            val uniquePairs = unresolved
+                .map { it.surahNumber to it.ayahNumber }
+                .distinct()
+                .take(10)
+            val builtAyahs = withContext(Dispatchers.IO) {
+                uniquePairs.mapNotNull { (s, a) ->
+                    val txt = assetDb.getAyahText(s, a)
+                    if (txt.isBlank()) null else {
+                        val pg = assetDb.getPageForAyah(s, a) ?: 1
+                        AyahItem(
+                            surahNumber = s,
+                            ayahNumber = a,
+                            textUthmani = txt,
+                            pageNumber = pg,
+                            juzNumber = QuranCatalogData.juzForPage(pg),
+                            hizbNumber = QuranCatalogData.hizbForPage(pg)
+                        )
+                    }
+                }
+            }
+            if (builtAyahs.isEmpty()) return@launch
+            var idx = 0
+            val words = builtAyahs.flatMap { ayah ->
+                ArabicFuzzyMatcher.splitWords(ayah.textUthmani).map { w ->
+                    RecitationWordState(
+                        word = w,
+                        normalized = ArabicFuzzyMatcher.normalize(w),
+                        ayahNumber = ayah.ayahNumber,
+                        surahNumber = ayah.surahNumber,
+                        globalIndex = idx++,
+                        revealed = false
+                    )
+                }
+            }
+            recitationTracker = RealTimeRecitationTracker(words)
+            _recitationState.value = RecitationUiState(
+                selectedPage = builtAyahs.first().pageNumber,
+                ayahs = builtAyahs,
+                words = words,
+                cursorIndex = 0,
+                hideAyahs = true,
+                drillModeActive = true,
+                reviewMistakesMode = true,
+                autoJumpEnabled = _recitationState.value.autoJumpEnabled,
+                lastSpokenFeedback = "مراجعة ${builtAyahs.size.toEasternArabicDigits()} آيات من أخطائك السابقة"
             )
         }
     }
 
     fun toggleHideAyahs() {
         _recitationState.update { it.copy(hideAyahs = !it.hideAyahs) }
+    }
+
+    fun toggleFirstLetterHint() {
+        _recitationState.update { state ->
+            if (state.sessionCompleted || state.words.isEmpty()) state
+            else state.copy(
+                firstLetterHintIndex = if (state.firstLetterHintIndex == state.cursorIndex) null else state.cursorIndex
+            )
+        }
+    }
+
+    fun toggleAutoJumpMode() {
+        _recitationState.update { it.copy(autoJumpEnabled = !it.autoJumpEnabled) }
     }
 
     fun setPeekAyah(ayahNumber: Int?) {
@@ -516,7 +683,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 it.copy(
                                     words = recitationTracker.currentWords(),
                                     mistakesCount = recitationTracker.mistakesCount,
-                                    lastSpokenFeedback = "تم تسجيل موضع توقف: «${event.expectedWord}»"
+                                    hapticErrorPulseId = it.hapticErrorPulseId + 1,
+                                    lastSpokenFeedback = "موضع توقف: «${event.expectedWord}»"
                                 )
                             }
                         }
@@ -541,6 +709,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val update = withContext(Dispatchers.Default) {
                 matcherMutex.withLock { recitationTracker.onPartialResult(rawTranscript) }
             }
+            if (_recitationState.value.autoJumpEnabled &&
+                !_recitationState.value.reviewMistakesMode &&
+                update.newlyRevealedCount == 0 &&
+                !update.backtracked &&
+                !update.completed
+            ) {
+                val jumpedHit = withContext(Dispatchers.Default) {
+                    if (ArabicFuzzyMatcher.normalizeSpokenTokens(rawTranscript).size < 3) null
+                    else assetDb.findAyahBySpokenPhrase(rawTranscript)
+                }
+                val currentAyah = _recitationState.value.words.getOrNull(_recitationState.value.cursorIndex)
+                if (jumpedHit != null && (jumpedHit.surahNumber != currentAyah?.surahNumber || jumpedHit.ayahNumber != currentAyah.ayahNumber)) {
+                    val sName = QuranCatalogData.surahByNumber(jumpedHit.surahNumber).nameArabic
+                    _mushafState.update { it.copy(highlightedAyahKey = "${jumpedHit.surahNumber}:${jumpedHit.ayahNumber}") }
+                    loadRecitationPage(jumpedHit.pageNumber, focusSurah = jumpedHit.surahNumber, focusAyah = jumpedHit.ayahNumber)
+                    _recitationState.update {
+                        it.copy(lastSpokenFeedback = "انتقال تلقائي: سورة $sName • آية ${jumpedHit.ayahNumber.toEasternArabicDigits()}")
+                    }
+                    return@launch
+                }
+            }
             applyTrackerUpdate(update)
         }
     }
@@ -561,17 +750,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         update.missedEvents.forEach { logMissedEvent(it) }
         val activeWord = update.words.getOrNull(update.cursorIndex)
         val hints = _recitationState.value.hintsCount + if (incrementHint) 1 else 0
+        val advanced = update.newlyConfirmedIndices.isNotEmpty() || update.backtracked
 
         _recitationState.update {
             it.copy(
                 words = update.words,
                 cursorIndex = update.cursorIndex,
+                firstLetterHintIndex = if (advanced) null else it.firstLetterHintIndex,
                 correctFirstTryCount = recitationTracker.correctFirstTryCount,
                 mistakesCount = recitationTracker.mistakesCount,
                 hintsCount = hints,
                 sessionCompleted = update.completed,
                 lastSpokenFeedback = update.feedback.ifBlank { it.lastSpokenFeedback },
-                hapticPulseId = if (update.newlyConfirmedIndices.isNotEmpty() || update.backtracked) it.hapticPulseId + 1 else it.hapticPulseId
+                hapticPulseId = if (advanced && !update.hadSkipError) it.hapticPulseId + 1 else it.hapticPulseId,
+                hapticErrorPulseId = if (update.hadSkipError) it.hapticErrorPulseId + 1 else it.hapticErrorPulseId
             )
         }
 
@@ -613,9 +805,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startDrillFromMistake(error: RecitationErrorEntity) {
         viewModelScope.launch {
-            val page = repository.loadSurahStartPage(error.surahNumber)
-            _recitationState.update { it.copy(showMistakesReport = false, drillModeActive = true) }
-            loadRecitationPage(page)
+            val page = assetDb.getPageForAyah(error.surahNumber, error.ayahNumber)
+                ?: repository.loadSurahStartPage(error.surahNumber)
+            _recitationState.update { it.copy(showMistakesReport = false, drillModeActive = true, reviewMistakesMode = false) }
+            loadRecitationPage(page, focusSurah = error.surahNumber, focusAyah = error.ayahNumber)
         }
     }
 

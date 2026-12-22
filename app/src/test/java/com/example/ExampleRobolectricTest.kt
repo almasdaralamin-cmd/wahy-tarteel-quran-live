@@ -72,4 +72,32 @@ class ExampleRobolectricTest {
         assertEquals("لا يوجد معنى موثق", meaning.meaning)
         assertNull(meaning.source)
     }
+
+    @Test
+    fun `auto jump finds exact ayah from three or more spoken words`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val helper = AssetDatabaseHelper.getInstance(context)
+        helper.initializeAllDatabases()
+
+        val fatiha = helper.findAyahBySpokenPhrase("اياك نعبد واياك نستعين")
+        assertNotNull(fatiha)
+        assertEquals(1, fatiha!!.surahNumber)
+        assertEquals(5, fatiha.ayahNumber)
+        assertEquals(1, fatiha.pageNumber)
+
+        val baqarah = helper.findAyahBySpokenPhrase("ذلك الكتاب لا ريب فيه")
+        assertNotNull(baqarah)
+        assertEquals(2, baqarah!!.surahNumber)
+        assertEquals(2, baqarah.ayahNumber)
+        assertEquals(2, baqarah.pageNumber)
+
+        val ikhlas = helper.findAyahBySpokenPhrase("قل هو الله احد")
+        assertNotNull(ikhlas)
+        assertEquals(112, ikhlas!!.surahNumber)
+        assertEquals(1, ikhlas.ayahNumber)
+        assertEquals(604, ikhlas.pageNumber)
+
+        // Too short (< 3 words) must not trigger Auto-Jump
+        assertNull(helper.findAyahBySpokenPhrase("قل هو"))
+    }
 }

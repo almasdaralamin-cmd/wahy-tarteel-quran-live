@@ -28,10 +28,15 @@ class AudioRecitationPlayer {
     private val _state = MutableStateFlow(AudioPlaybackState())
     val state: StateFlow<AudioPlaybackState> = _state.asStateFlow()
 
+    companion object {
+        const val CONTINUOUS_REPEAT = -1
+    }
+
     private var activeReciter: AudioReciter? = null
     private var rangeStart: Int = 1
     private var rangeEnd: Int = 1
     private var repeatsRemaining: Int = 1
+    private var isContinuousLoop: Boolean = false
 
     fun playAyah(
         surahNumber: Int,
@@ -45,15 +50,16 @@ class AudioRecitationPlayer {
         activeReciter = reciter
         rangeStart = repeatRangeStart.coerceAtMost(repeatRangeEnd)
         rangeEnd = repeatRangeEnd.coerceAtLeast(repeatRangeStart)
-        repeatsRemaining = repeatCount.coerceAtLeast(1)
+        isContinuousLoop = repeatCount == CONTINUOUS_REPEAT
+        repeatsRemaining = if (isContinuousLoop) CONTINUOUS_REPEAT else repeatCount.coerceAtLeast(1)
 
         _state.value = AudioPlaybackState(
             isPlaying = false,
             isBuffering = true,
             currentSurah = surahNumber,
             currentAyah = ayahNumber,
-            repeatStartAyah = if (rangeStart != rangeEnd || repeatCount > 1) rangeStart else null,
-            repeatEndAyah = if (rangeStart != rangeEnd || repeatCount > 1) rangeEnd else null,
+            repeatStartAyah = if (rangeStart != rangeEnd || repeatCount > 1 || isContinuousLoop) rangeStart else null,
+            repeatEndAyah = if (rangeStart != rangeEnd || repeatCount > 1 || isContinuousLoop) rangeEnd else null,
             repeatCount = repeatCount,
             remainingRepeats = repeatsRemaining,
             reciterName = reciter.name,
@@ -103,7 +109,7 @@ class AudioRecitationPlayer {
             _state.value = _state.value.copy(
                 isPlaying = false,
                 isBuffering = false,
-                errorMessage = "تعذر بدء تشغيل الصوت: ${e.localizedMessage ?: ""}"
+                errorMessage = "تعذر بدء تشغيل الصوت."
             )
         }
     }
@@ -113,6 +119,9 @@ class AudioRecitationPlayer {
         when {
             completedAyah < rangeEnd -> {
                 startStream(surahNumber, completedAyah + 1, reciter)
+            }
+            isContinuousLoop -> {
+                startStream(surahNumber, rangeStart, reciter)
             }
             repeatsRemaining > 1 -> {
                 repeatsRemaining -= 1
