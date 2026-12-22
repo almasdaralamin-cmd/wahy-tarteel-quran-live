@@ -8,33 +8,37 @@ import androidx.lifecycle.viewModelScope
 import com.example.audio.ArabicFuzzyMatcher
 import com.example.audio.AudioPlaybackState
 import com.example.audio.AudioRecitationPlayer
+import com.example.audio.MissedWordEvent
+import com.example.audio.RealTimeRecitationTracker
 import com.example.audio.SpeechEngineState
 import com.example.audio.SpeechRecitationEngine
 import com.example.data.AppDatabase
 import com.example.data.AppTab
+import com.example.data.AssetDatabaseHelper
 import com.example.data.AudioReciter
 import com.example.data.AyahItem
 import com.example.data.BookmarkEntity
 import com.example.data.DailyStatEntity
 import com.example.data.DownloadedItemEntity
-import com.example.data.MutashabihaEntry
+import com.example.data.IndexedMutashabihaEntry
+import com.example.data.MutashabihatRepository
 import com.example.data.PageLoadState
 import com.example.data.PreferencesManager
+import com.example.data.QalunAyahMapper
 import com.example.data.QuranCatalogData
-import com.example.data.QuranContentData
 import com.example.data.QuranRepository
 import com.example.data.RecitationErrorEntity
 import com.example.data.RecitationWordState
 import com.example.data.ReflectionEntity
 import com.example.data.Riwayah
-import com.example.data.SttEngineMode
-import com.example.data.SurahMindMap
+import com.example.data.SafeUrls
 import com.example.data.TafsirBook
+import com.example.data.TafsirLookupResult
 import com.example.data.UserPrefs
 import com.example.data.WirdGoalEntity
 import com.example.data.WordMeaning
 import com.example.data.toEasternArabicDigits
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -43,18 +47,26 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 data class MushafUiState(
     val currentPage: Int = 1,
     val pageLoadState: PageLoadState = PageLoadState.Loading,
+    val mutashabihatAyahKeys: Set<String> = emptySet(),
     val fullScreenReading: Boolean = false,
+    val showOverflowSheet: Boolean = false,
+    val showQuickReviewSheet: Boolean = false,
     val selectedWordMeaning: WordMeaning? = null,
     val selectedAyahForActions: AyahItem? = null,
-    val activeMindMap: SurahMindMap? = null,
-    val activeMutashabihat: Pair<AyahItem, List<MutashabihaEntry>>? = null,
+    val activeMutashabihat: Pair<AyahItem, List<IndexedMutashabihaEntry>>? = null,
     val showMutashabihatDictionary: Boolean = false,
+    val mutashabihatTotalCount: Int = 0,
+    val mutashabihatDictResults: List<IndexedMutashabihaEntry> = emptyList(),
+    val mutashabihatDictLoading: Boolean = false,
     val activeTafsirAyah: AyahItem? = null,
-    val activeTafsirText: String = "",
+    val activeTafsirResult: TafsirLookupResult? = null,
     val activeTafsirLoading: Boolean = false,
     val activeReflectionAyah: AyahItem? = null,
     val activeShareAyah: AyahItem? = null,
@@ -77,28 +89,30 @@ data class RecitationUiState(
     val mistakesCount: Int = 0,
     val hintsCount: Int = 0,
     val sessionCompleted: Boolean = false,
-    val activeMutashabihaAlert: MutashabihaEntry? = null,
+    val activeMutashabihaAlert: IndexedMutashabihaEntry? = null,
     val lastSpokenFeedback: String = "",
     val drillModeActive: Boolean = false,
     val showMistakesReport: Boolean = false,
-    val showSttSettingsDialog: Boolean = false
+    val hapticPulseId: Int = 0
 )
 
 data class LibraryUiState(
-    val activeWebUrl: String? = null,
-    val activeWebTitle: String? = null,
     val activePdfUri: Uri? = null,
     val activePdfTitle: String? = null,
-    val downloadingKeys: Map<String, Int> = emptyMap(),
     val libraryMessage: String? = null
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val db = AppDatabase.getInstance(application)
-    private val repository = QuranRepository(db)
+    private val assetDb = AssetDatabaseHelper.getInstance(application)
+    private val mutashabihatRepo = MutashabihatRepository(application, assetDb)
+    private val repository = QuranRepository(db, assetDb, mutashabihatRepo)
     private val prefsManager = PreferencesManager(application)
     private val audioPlayer = AudioRecitationPlayer()
     private val speechEngine = SpeechRecitationEngine(application)
+
+    private val matcherMutex = Mutex()
+    private var recitationTracker: RealTimeRecitationTracker = RealTimeRecitationTracker(emptyList())
 
     val userPrefs: StateFlow<UserPrefs> = prefsManager.userPrefs.stateIn(
         viewModelScope,
@@ -140,11 +154,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _libraryState = MutableStateFlow(LibraryUiState())
     val libraryState: StateFlow<LibraryUiState> = _libraryState.asStateFlow()
 
-    private var lastProcessedTranscript = ""
-
     init {
         viewModelScope.launch {
             repository.ensureInitialData()
+            val totalPhrases = repository.getTotalMutashabihatCount()
+            _mushafState.update { it.copy(mutashabihatTotalCount = totalPhrases) }
             val prefs = prefsManager.userPrefs.first()
             loadMushafPage(prefs.lastPage)
             loadRecitationPage(prefs.lastPage)
@@ -172,7 +186,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectRiwayah(riwayah: Riwayah) = viewModelScope.launch {
         prefsManager.setRiwayah(riwayah)
-        _mushafState.update { it.copy(showRiwayahSheet = false, statusToast = "تم التبديل إلى: ${riwayah.shortName}") }
+        _mushafState.update {
+            it.copy(
+                showRiwayahSheet = false,
+                statusToast = "تم التبديل إلى: ${riwayah.shortName}"
+            )
+        }
         loadMushafPage(_mushafState.value.currentPage)
     }
 
@@ -185,21 +204,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _mushafState.update { it.copy(fullScreenReading = !it.fullScreenReading) }
     }
 
+    fun setShowOverflowSheet(show: Boolean) {
+        _mushafState.update { it.copy(showOverflowSheet = show) }
+    }
+
+    fun setShowQuickReviewSheet(show: Boolean) {
+        _mushafState.update { it.copy(showQuickReviewSheet = show, showOverflowSheet = false) }
+    }
+
     fun loadMushafPage(page: Int) {
         val safePage = page.coerceIn(1, 604)
-        _mushafState.update { it.copy(currentPage = safePage, pageLoadState = PageLoadState.Loading) }
+        _mushafState.update {
+            it.copy(
+                currentPage = safePage,
+                pageLoadState = PageLoadState.Loading,
+                showOverflowSheet = false
+            )
+        }
         viewModelScope.launch {
             prefsManager.setLastPage(safePage)
-            val riwayah = currentRiwayah()
-            val result = repository.loadPage(safePage, riwayah)
-            _mushafState.update { it.copy(pageLoadState = result) }
+            val result = repository.loadPage(safePage)
+            val mutashabihatKeys = if (result is PageLoadState.Success) {
+                repository.getMutashabihatKeysForPage(result.layout.ayahs)
+            } else {
+                emptySet()
+            }
+            _mushafState.update {
+                it.copy(
+                    pageLoadState = result,
+                    mutashabihatAyahKeys = mutashabihatKeys
+                )
+            }
         }
     }
 
-    fun navigateToSurah(surahNumber: Int) {
-        val info = QuranCatalogData.surahByNumber(surahNumber)
+    fun navigateToSurah(surahNumber: Int) = viewModelScope.launch {
+        val startPage = repository.loadSurahStartPage(surahNumber)
         _mushafState.update { it.copy(showIndexSheet = false) }
-        loadMushafPage(info.startPage)
+        loadMushafPage(startPage)
     }
 
     fun navigateToJuz(juzNumber: Int) {
@@ -210,19 +252,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun currentRiwayah(): Riwayah {
         val id = userPrefs.value.riwayahId
-        return Riwayah.entries.firstOrNull { it.id == id } ?: Riwayah.HAFS_MADINAH
+        return Riwayah.entries.firstOrNull { it.id == id } ?: Riwayah.HAFS_1421
     }
 
     fun currentReciter(): AudioReciter = QuranCatalogData.reciterById(userPrefs.value.reciterId)
 
+    /**
+     * Single-word meaning (غريب القرآن).
+     * Because no verified word-meaning file is bundled in app/src/main/assets/,
+     * we strictly display ONLY "لا يوجد معنى موثق" with NO reference name underneath.
+     */
     fun onWordTapped(rawWord: String) {
-        val meaning = QuranContentData.lookupWordMeaning(rawWord)
-            ?: WordMeaning(
-                normalizedWord = ArabicFuzzyMatcher.normalize(rawWord),
-                displayWord = rawWord,
-                meaning = "معنى الكلمة واضحٌ في سياق الآية. لعرض البيان المفصل راجع التفسير الفوري للآية أو المكتبة الشاملة.",
-                source = "السراج في بيان غريب القرآن - د. محمد الخضيري"
-            )
+        val norm = ArabicFuzzyMatcher.normalize(rawWord)
+        val meaning = WordMeaning.undocumented(displayWord = rawWord, normalized = norm)
         _mushafState.update { it.copy(selectedWordMeaning = meaning) }
     }
 
@@ -231,48 +273,66 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun openAyahActions(ayah: AyahItem) = _mushafState.update { it.copy(selectedAyahForActions = ayah) }
     fun dismissAyahActions() = _mushafState.update { it.copy(selectedAyahForActions = null) }
 
-    fun openSurahMindMap(surahNumber: Int) {
-        _mushafState.update { it.copy(activeMindMap = QuranContentData.getMindMap(surahNumber)) }
-    }
-    fun dismissMindMap() = _mushafState.update { it.copy(activeMindMap = null) }
-
     fun openMutashabihat(ayah: AyahItem) {
-        val found = QuranContentData.findMutashabihat(ayah.surahNumber, ayah.ayahNumber)
-        _mushafState.update {
-            it.copy(
-                selectedAyahForActions = null,
-                activeMutashabihat = ayah to found
-            )
+        _mushafState.update { it.copy(selectedAyahForActions = null) }
+        viewModelScope.launch {
+            val found = repository.getMutashabihatForAyah(ayah.surahNumber, ayah.ayahNumber)
+            _mushafState.update { it.copy(activeMutashabihat = ayah to found) }
         }
     }
+
     fun dismissMutashabihat() = _mushafState.update { it.copy(activeMutashabihat = null) }
 
     fun setShowMutashabihatDictionary(show: Boolean) {
-        _mushafState.update { it.copy(showMutashabihatDictionary = show) }
+        _mushafState.update {
+            it.copy(
+                showMutashabihatDictionary = show,
+                showOverflowSheet = false
+            )
+        }
+        if (show) {
+            searchMutashabihatDictionary("", null)
+        }
+    }
+
+    fun searchMutashabihatDictionary(query: String, surahFilter: Int?) {
+        _mushafState.update { it.copy(mutashabihatDictLoading = true) }
+        viewModelScope.launch {
+            val results = repository.searchMutashabihat(query, surahFilter)
+            _mushafState.update {
+                it.copy(
+                    mutashabihatDictResults = results,
+                    mutashabihatDictLoading = false
+                )
+            }
+        }
     }
 
     fun openTafsir(ayah: AyahItem, tafsirBook: TafsirBook? = null) {
-        val book = tafsirBook ?: QuranCatalogData.tafsirBooks.firstOrNull { it.id == userPrefs.value.selectedTafsirId }
+        val book = tafsirBook
+            ?: QuranCatalogData.tafsirBooks.firstOrNull { it.id == userPrefs.value.selectedTafsirId }
             ?: QuranCatalogData.tafsirBooks.first()
         _mushafState.update {
             it.copy(
                 selectedAyahForActions = null,
                 activeTafsirAyah = ayah,
                 activeTafsirLoading = true,
-                activeTafsirText = ""
+                activeTafsirResult = null
             )
         }
         viewModelScope.launch {
             prefsManager.setSelectedTafsir(book.id)
-            val text = repository.loadTafsir(book, ayah.surahNumber, ayah.ayahNumber)
-            _mushafState.update { it.copy(activeTafsirText = text, activeTafsirLoading = false) }
+            val result = repository.loadTafsir(book, ayah.surahNumber, ayah.ayahNumber)
+            _mushafState.update { it.copy(activeTafsirResult = result, activeTafsirLoading = false) }
         }
     }
+
     fun dismissTafsir() = _mushafState.update { it.copy(activeTafsirAyah = null) }
 
     fun openReflectionDialog(ayah: AyahItem) {
         _mushafState.update { it.copy(selectedAyahForActions = null, activeReflectionAyah = ayah) }
     }
+
     fun dismissReflectionDialog() = _mushafState.update { it.copy(activeReflectionAyah = null) }
 
     fun saveReflection(ayah: AyahItem, note: String) {
@@ -308,6 +368,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun openShareDialog(ayah: AyahItem) {
         _mushafState.update { it.copy(selectedAyahForActions = null, activeShareAyah = ayah) }
     }
+
     fun dismissShareDialog() = _mushafState.update { it.copy(activeShareAyah = null) }
 
     fun shareAyahAsText(ayah: AyahItem) {
@@ -328,47 +389,76 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun openRepeatRangeDialog(ayah: AyahItem) {
         _mushafState.update { it.copy(selectedAyahForActions = null, showRepeatRangeDialog = ayah) }
     }
+
     fun dismissRepeatRangeDialog() = _mushafState.update { it.copy(showRepeatRangeDialog = null) }
 
     fun playAyah(ayah: AyahItem, repeatStart: Int = ayah.ayahNumber, repeatEnd: Int = ayah.ayahNumber, repeats: Int = 1) {
         val reciter = currentReciter()
-        _mushafState.update { it.copy(selectedAyahForActions = null, showRepeatRangeDialog = null) }
-        audioPlayer.playAyah(ayah.surahNumber, repeatStart, reciter, repeatStart, repeatEnd, repeats)
+        val displayStart = if (reciter.riwayah == Riwayah.QALUN_NAFI) {
+            QalunAyahMapper.qalunToHafsAyahNumber(ayah.surahNumber, repeatStart)
+        } else {
+            repeatStart
+        }
+        val toastMsg = if (QalunAyahMapper.isAnNamlEmbeddedBasmallah(ayah.surahNumber, ayah.ayahNumber) && reciter.riwayah == Riwayah.QALUN_NAFI) {
+            "تم عزل بسملة النمل (٢٧:٣٠) وفق ضابط رواية قالون"
+        } else {
+            null
+        }
+        _mushafState.update {
+            it.copy(
+                selectedAyahForActions = null,
+                showRepeatRangeDialog = null,
+                statusToast = toastMsg ?: it.statusToast
+            )
+        }
+        audioPlayer.playAyah(ayah.surahNumber, repeatStart, reciter, displayStart, repeatEnd.coerceAtLeast(displayStart), repeats)
     }
 
     fun toggleAudioPause() = audioPlayer.togglePause()
     fun stopAudio() = audioPlayer.stop()
 
-    fun setShowIndexSheet(show: Boolean) = _mushafState.update { it.copy(showIndexSheet = show) }
-    fun setShowRiwayahSheet(show: Boolean) = _mushafState.update { it.copy(showRiwayahSheet = show) }
+    fun setShowIndexSheet(show: Boolean) = _mushafState.update { it.copy(showIndexSheet = show, showOverflowSheet = false) }
+    fun setShowRiwayahSheet(show: Boolean) = _mushafState.update { it.copy(showRiwayahSheet = show, showOverflowSheet = false) }
     fun clearStatusToast() = _mushafState.update { it.copy(statusToast = null) }
 
     fun updateSearchQuery(query: String) {
-        val results = QuranContentData.searchOfflineAyahs(query)
-        _mushafState.update { it.copy(searchQuery = query, searchResults = results) }
-    }
-
-    fun startVoiceSearch() {
-        speechEngine.startListening(continuous = false, preferOffline = true) { text, isFinal ->
-            updateSearchQuery(text)
-            if (isFinal) {
-                val results = QuranContentData.searchOfflineAyahs(text)
-                if (results.isNotEmpty()) {
-                    _mushafState.update { it.copy(statusToast = "تم العثور على ${results.size} نتائج صوتية") }
-                }
-            }
+        _mushafState.update { it.copy(searchQuery = query) }
+        if (query.trim().length < 2) {
+            _mushafState.update { it.copy(searchResults = emptyList()) }
+            return
+        }
+        viewModelScope.launch {
+            val results = repository.searchQuran(query)
+            _mushafState.update { it.copy(searchResults = results) }
         }
     }
 
-    // ==================== RECITATION ENGINE (TARTEEL-STYLE) ====================
+    fun startVoiceSearch() {
+        speechEngine.startListening(
+            continuous = false,
+            onWords = { text, isFinal ->
+                updateSearchQuery(text)
+                if (isFinal) {
+                    viewModelScope.launch {
+                        val results = repository.searchQuran(text)
+                        if (results.isNotEmpty()) {
+                            _mushafState.update { it.copy(statusToast = "تم العثور على ${results.size} نتائج صوتية") }
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    // ==================== RECITATION ENGINE (DEVICE SPEECHRECOGNIZER ONLY) ====================
 
     fun loadRecitationPage(page: Int) {
         val safePage = page.coerceIn(1, 604)
         viewModelScope.launch {
-            val loaded = repository.loadPage(safePage, currentRiwayah())
+            val loaded = repository.loadPage(safePage)
             val ayahs = when (loaded) {
-                is PageLoadState.Success -> loaded.ayahs
-                else -> QuranContentData.offlinePages[1].orEmpty()
+                is PageLoadState.Success -> loaded.layout.ayahs
+                else -> emptyList()
             }
             var idx = 0
             val words = ayahs.flatMap { ayah ->
@@ -383,8 +473,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }
+            recitationTracker = RealTimeRecitationTracker(words)
             val firstMutashabiha = ayahs.firstOrNull()?.let {
-                QuranContentData.findMutashabihat(it.surahNumber, it.ayahNumber).firstOrNull()
+                repository.getMutashabihatForAyah(it.surahNumber, it.ayahNumber).firstOrNull()
             }
             _recitationState.value = RecitationUiState(
                 selectedPage = safePage,
@@ -394,7 +485,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 hideAyahs = true,
                 activeMutashabihaAlert = firstMutashabiha
             )
-            lastProcessedTranscript = ""
         }
     }
 
@@ -410,180 +500,129 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (speechState.value.isListening) {
             speechEngine.stopListening()
         } else {
-            lastProcessedTranscript = ""
             speechEngine.startListening(
                 continuous = true,
-                preferOffline = com.example.audio.ProxyConfig.isUsingLocalRecognizer()
-            ) { transcript, _ ->
-                processSpokenTranscript(transcript)
-            }
-        }
-    }
-
-    /**
-     * Secondary preview helper simulating recitation of the next expected word
-     * through the exact same ArabicFuzzyMatcher pipeline.
-     */
-    fun simulateNextWord() {
-        val state = _recitationState.value
-        val target = state.words.getOrNull(state.cursorIndex) ?: return
-        matchSpokenWord(target.word)
-    }
-
-    fun processSpokenTranscript(rawTranscript: String) {
-        if (rawTranscript.isBlank() || rawTranscript == lastProcessedTranscript) return
-        val newTokens = ArabicFuzzyMatcher.splitWords(rawTranscript)
-        val prevTokens = ArabicFuzzyMatcher.splitWords(lastProcessedTranscript)
-        val delta = if (newTokens.size > prevTokens.size && rawTranscript.startsWith(lastProcessedTranscript)) {
-            newTokens.drop(prevTokens.size)
-        } else {
-            newTokens.takeLast(minOf(4, newTokens.size))
-        }
-        lastProcessedTranscript = rawTranscript
-
-        delta.forEach { token -> matchSpokenWord(token) }
-    }
-
-    private fun matchSpokenWord(spokenWord: String) {
-        val state = _recitationState.value
-        val words = state.words.toMutableList()
-        if (state.cursorIndex >= words.size) return
-
-        val current = words[state.cursorIndex]
-        if (ArabicFuzzyMatcher.isMatch(current.word, spokenWord)) {
-            words[state.cursorIndex] = current.copy(revealed = true)
-            val nextIndex = state.cursorIndex + 1
-            checkCompletionAndMutashabihat(words, nextIndex, state.correctFirstTryCount + 1, state.mistakesCount, state.hintsCount, "مطابقة صحيحة: ${current.word}")
-            return
-        }
-
-        // Jump-Resync check up to +4 words ahead so recitation stays synchronized
-        val lookAheadEnd = minOf(words.size, state.cursorIndex + 5)
-        val jumpIdx = (state.cursorIndex + 1 until lookAheadEnd).firstOrNull { idx ->
-            ArabicFuzzyMatcher.isMatch(words[idx].word, spokenWord)
-        }
-        if (jumpIdx != null) {
-            // Mark skipped word(s) gently as mistake/hesitation for review
-            for (k in state.cursorIndex until jumpIdx) {
-                words[k] = words[k].copy(revealed = true, hadMistake = true)
-                logMistakeAsync(words[k], spokenWord, "تخطي / نسيان")
-            }
-            words[jumpIdx] = words[jumpIdx].copy(revealed = true)
-            checkCompletionAndMutashabihat(
-                words,
-                jumpIdx + 1,
-                state.correctFirstTryCount + 1,
-                state.mistakesCount + (jumpIdx - state.cursorIndex),
-                state.hintsCount,
-                "تمت إعادة المزامنة تلقائياً"
+                onWords = { transcript, _ ->
+                    processPartialTranscript(transcript)
+                },
+                onSilence = {
+                    viewModelScope.launch {
+                        val event = withContext(Dispatchers.Default) {
+                            matcherMutex.withLock { recitationTracker.onSilenceForgetfulness() }
+                        }
+                        if (event != null) {
+                            logMissedEvent(event)
+                            _recitationState.update {
+                                it.copy(
+                                    words = recitationTracker.currentWords(),
+                                    mistakesCount = recitationTracker.mistakesCount,
+                                    lastSpokenFeedback = "تم تسجيل موضع توقف: «${event.expectedWord}»"
+                                )
+                            }
+                        }
+                    }
+                }
             )
-            return
         }
+    }
 
-        // Otherwise log mistake on current expected word
-        if (!current.hadMistake) {
-            words[state.cursorIndex] = current.copy(hadMistake = true)
-            logMistakeAsync(current, spokenWord, "خطأ في التسميع")
-            _recitationState.update {
-                it.copy(
-                    words = words,
-                    mistakesCount = it.mistakesCount + 1,
-                    lastSpokenFeedback = "تحقق من الكلمة: «${spokenWord}»"
-                )
+    fun simulateNextWord() {
+        viewModelScope.launch {
+            val update = withContext(Dispatchers.Default) {
+                matcherMutex.withLock { recitationTracker.revealCurrentForSimulation() }
             }
+            applyTrackerUpdate(update)
+        }
+    }
+
+    fun processPartialTranscript(rawTranscript: String) {
+        if (rawTranscript.isBlank()) return
+        viewModelScope.launch {
+            val update = withContext(Dispatchers.Default) {
+                matcherMutex.withLock { recitationTracker.onPartialResult(rawTranscript) }
+            }
+            applyTrackerUpdate(update)
         }
     }
 
     fun revealHintWord() {
-        val state = _recitationState.value
-        val words = state.words.toMutableList()
-        if (state.cursorIndex >= words.size) return
-
-        val target = words[state.cursorIndex]
-        words[state.cursorIndex] = target.copy(revealed = true, hinted = true)
-        logMistakeAsync(target, "طلب تلميح", "تردد/تلميح")
-
-        checkCompletionAndMutashabihat(
-            words,
-            state.cursorIndex + 1,
-            state.correctFirstTryCount,
-            state.mistakesCount,
-            state.hintsCount + 1,
-            "تلميح: ${target.word}"
-        )
+        viewModelScope.launch {
+            val update = withContext(Dispatchers.Default) {
+                matcherMutex.withLock { recitationTracker.revealCurrentAsHint() }
+            }
+            applyTrackerUpdate(update, incrementHint = true)
+        }
     }
 
-    private fun checkCompletionAndMutashabihat(
-        updatedWords: List<RecitationWordState>,
-        nextIndex: Int,
-        correctFirstTry: Int,
-        mistakes: Int,
-        hints: Int,
-        feedback: String
+    private fun applyTrackerUpdate(
+        update: com.example.audio.RecitationStepUpdate,
+        incrementHint: Boolean = false
     ) {
-        val completed = nextIndex >= updatedWords.size
-        val activeWord = updatedWords.getOrNull(nextIndex)
-        val mutashabihaAlert = activeWord?.let {
-            QuranContentData.findMutashabihat(it.surahNumber, it.ayahNumber).firstOrNull()
-        }
+        update.missedEvents.forEach { logMissedEvent(it) }
+        val activeWord = update.words.getOrNull(update.cursorIndex)
+        val hints = _recitationState.value.hintsCount + if (incrementHint) 1 else 0
 
         _recitationState.update {
             it.copy(
-                words = updatedWords,
-                cursorIndex = nextIndex,
-                correctFirstTryCount = correctFirstTry,
-                mistakesCount = mistakes,
+                words = update.words,
+                cursorIndex = update.cursorIndex,
+                correctFirstTryCount = recitationTracker.correctFirstTryCount,
+                mistakesCount = recitationTracker.mistakesCount,
                 hintsCount = hints,
-                sessionCompleted = completed,
-                activeMutashabihaAlert = mutashabihaAlert,
-                lastSpokenFeedback = feedback
+                sessionCompleted = update.completed,
+                lastSpokenFeedback = update.feedback.ifBlank { it.lastSpokenFeedback },
+                hapticPulseId = if (update.newlyConfirmedIndices.isNotEmpty() || update.backtracked) it.hapticPulseId + 1 else it.hapticPulseId
             )
         }
 
-        if (completed) {
+        if (activeWord != null && update.newlyRevealedCount > 0) {
+            viewModelScope.launch {
+                val alert = repository.getMutashabihatForAyah(activeWord.surahNumber, activeWord.ayahNumber).firstOrNull()
+                _recitationState.update { it.copy(activeMutashabihaAlert = alert) }
+            }
+        }
+
+        if (update.completed && update.words.isNotEmpty()) {
             speechEngine.stopListening()
             viewModelScope.launch {
                 repository.recordSessionCompletion(
                     pagesDone = 1,
-                    correctFirstTry = correctFirstTry,
-                    mistakes = mistakes,
+                    correctFirstTry = recitationTracker.correctFirstTryCount,
+                    mistakes = recitationTracker.mistakesCount,
                     hints = hints
                 )
-                // Auto-advance new hifz goal by 1 page
-                val goals = wirdGoals.value
-                val targetGoal = goals.firstOrNull { it.goalType == "new_hifz" }
+                val targetGoal = wirdGoals.value.firstOrNull { it.goalType == "new_hifz" }
                 if (targetGoal != null) {
-                    repository.updateWirdGoal(
-                        targetGoal.copy(completedPages = targetGoal.completedPages + 1)
-                    )
+                    repository.updateWirdGoal(targetGoal.copy(completedPages = targetGoal.completedPages + 1))
                 }
             }
         }
     }
 
-    private fun logMistakeAsync(word: RecitationWordState, spoken: String, type: String) {
+    private fun logMissedEvent(event: MissedWordEvent) {
         viewModelScope.launch {
-            repository.logRecitationError(word.surahNumber, word.ayahNumber, word.word, spoken, type)
+            repository.logRecitationError(
+                surahNumber = event.surahNumber,
+                ayahNumber = event.ayahNumber,
+                wordText = event.expectedWord,
+                spokenText = event.spokenText,
+                errorType = event.errorType
+            )
         }
     }
 
     fun startDrillFromMistake(error: RecitationErrorEntity) {
-        val page = QuranCatalogData.surahByNumber(error.surahNumber).startPage
-        _recitationState.update { it.copy(showMistakesReport = false, drillModeActive = true) }
-        loadRecitationPage(page)
+        viewModelScope.launch {
+            val page = repository.loadSurahStartPage(error.surahNumber)
+            _recitationState.update { it.copy(showMistakesReport = false, drillModeActive = true) }
+            loadRecitationPage(page)
+        }
     }
 
     fun setShowMistakesReport(show: Boolean) = _recitationState.update { it.copy(showMistakesReport = show) }
-    fun setShowSttSettings(show: Boolean) = _recitationState.update { it.copy(showSttSettingsDialog = show) }
     fun dismissMutashabihaAlert() = _recitationState.update { it.copy(activeMutashabihaAlert = null) }
     fun resolveMistake(id: Int) = viewModelScope.launch { repository.resolveRecitationError(id) }
     fun clearAllMistakes() = viewModelScope.launch { repository.clearRecitationErrors() }
-
-    fun setSttMode(mode: SttEngineMode) = viewModelScope.launch { prefsManager.setSttMode(mode) }
-    fun saveGroqApiKey(key: String) = viewModelScope.launch {
-        prefsManager.setGroqApiKey(key)
-        _recitationState.update { it.copy(showSttSettingsDialog = false) }
-    }
 
     // ==================== WIRD GOALS ====================
 
@@ -591,59 +630,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repository.updateWirdGoal(goal)
     }
 
-    // ==================== LIBRARY & OFFLINE DOWNLOADS ====================
+    // ==================== LIBRARY (NO WEBVIEW, HTTPS EXTERNAL BROWSER ONLY) ====================
 
-    fun startDownloadItem(itemKey: String, category: String, title: String, sizeMb: Int) {
-        if (_libraryState.value.downloadingKeys.containsKey(itemKey)) return
-        viewModelScope.launch {
-            for (progress in listOf(15, 38, 62, 84, 100)) {
-                _libraryState.update {
-                    it.copy(downloadingKeys = it.downloadingKeys + (itemKey to progress))
+    fun openExternalHttpsBook(url: String, title: String) {
+        val opened = SafeUrls.openInExternalBrowser(getApplication(), url)
+        _libraryState.update {
+            it.copy(
+                libraryMessage = if (opened) {
+                    "تم فتح «$title» في المتصفح الخارجي الآمن."
+                } else {
+                    "تعذر فتح الرابط: يجب أن يكون رابطاً آمناً وموثقاً."
                 }
-                delay(280)
-            }
-            // If downloading a Tafsir book or Mushaf edition, cache real offline pages in Room
-            if (category == "mushaf") {
-                QuranContentData.offlinePages.forEach { (pageNum, ayahs) ->
-                    if (ayahs.isNotEmpty()) {
-                        repository.loadPage(pageNum, currentRiwayah())
-                    }
-                }
-            }
-            repository.saveDownloadState(
-                DownloadedItemEntity(
-                    itemKey = itemKey,
-                    category = category,
-                    title = title,
-                    progressPercent = 100,
-                    sizeMb = sizeMb,
-                    isComplete = true
-                )
             )
-            _libraryState.update {
-                it.copy(
-                    downloadingKeys = it.downloadingKeys - itemKey,
-                    libraryMessage = "اكتمل تحميل «$title» للاستخدام بدون إنترنت"
-                )
-            }
         }
     }
 
-    fun deleteDownloadItem(itemKey: String) = viewModelScope.launch {
-        repository.removeDownloadItem(itemKey)
-        _libraryState.update { it.copy(libraryMessage = "تم تحرير المساحة بنجاح") }
-    }
-
-    fun openShamelaBrowser(url: String, title: String) {
-        _libraryState.update { it.copy(activeWebUrl = url, activeWebTitle = title, activePdfUri = null) }
-    }
-
-    fun closeShamelaBrowser() {
-        _libraryState.update { it.copy(activeWebUrl = null, activeWebTitle = null) }
-    }
-
     fun openPdfDocument(uri: Uri, title: String) {
-        _libraryState.update { it.copy(activePdfUri = uri, activePdfTitle = title, activeWebUrl = null) }
+        _libraryState.update { it.copy(activePdfUri = uri, activePdfTitle = title) }
     }
 
     fun closePdfDocument() {

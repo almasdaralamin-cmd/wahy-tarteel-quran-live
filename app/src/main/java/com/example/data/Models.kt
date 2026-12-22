@@ -7,6 +7,11 @@ enum class AppTab(val labelRes: Int) {
     LIBRARY(com.example.R.string.nav_library)
 }
 
+/**
+ * Only verified/supported riwayat are allowed:
+ * - Hafs 'an 'Asim (Madinah Mushaf 1421 AH, 15-line layout bundled in assets)
+ * - Qalun 'an Nafi' (with An-Naml 27:30 basmallah isolation and reverse ayah-count conversion)
+ */
 enum class Riwayah(
     val id: String,
     val displayName: String,
@@ -14,87 +19,36 @@ enum class Riwayah(
     val editionName: String,
     val officialReference: String,
     val scriptNote: String,
-    val useMaghrebiFont: Boolean,
     val defaultReciterId: String
 ) {
-    HAFS_MADINAH(
-        id = "hafs_madinah",
-        displayName = "حفص عن عاصم (مصحف المدينة)",
-        shortName = "حفص - المدينة",
-        editionName = "مصحف المدينة النبوية (15 سطراً)",
-        officialReference = "مجمع الملك فهد لطباعة المصحف الشريف بالمدينة المنورة",
-        scriptNote = "الرسم العثماني برواية حفص من طريق الشاطبية، تخطيط 15 سطراً.",
-        useMaghrebiFont = false,
+    HAFS_1421(
+        id = "hafs_1421",
+        displayName = "حفص عن عاصم (مصحف المدينة ١٤٢١هـ)",
+        shortName = "حفص ١٤٢١هـ",
+        editionName = "مصحف المدينة النبوية ١٤٢١هـ (15 سطراً)",
+        officialReference = "مجمع الملك فهد لطباعة المصحف الشريف — طبعة المدينة ١٤٢١هـ",
+        scriptNote = "الرسم والتخطيط العثماني المطابق لمصحف المدينة النبوية ١٤٢١هـ.",
         defaultReciterId = "husary"
     ),
-    HAFS_AZHAR(
-        id = "hafs_azhar",
-        displayName = "حفص عن عاصم (مصحف الأزهر)",
-        shortName = "حفص - الأزهر",
-        editionName = "مصحف الأزهر الشريف",
-        officialReference = "مجمع البحوث الإسلامية بالأزهر الشريف - القاهرة",
-        scriptNote = "ضبط المصحف الشريف وفق لجنة مراجعة المصاحف بالأزهر.",
-        useMaghrebiFont = false,
-        defaultReciterId = "minshawi"
-    ),
-    QALUN_LIBYA(
-        id = "qalun_libya",
-        displayName = "قالون عن نافع (الأوقاف الليبية)",
+    QALUN_NAFI(
+        id = "qalun_nafi",
+        displayName = "قالون عن نافع (عزل بسملة النمل وعدّ عكسي)",
         shortName = "قالون - نافع",
-        editionName = "مصحف قالون المعتمد الليبي",
-        officialReference = "الهيئة العامة للأوقاف والشؤون الإسلامية - ليبيا (خط الضبط المغاربي)",
-        scriptNote = "ضبط الداني وأبي داود المغاربي مع إظهار النقطة المدورة للإمالة والتسهيل.",
-        useMaghrebiFont = true,
+        editionName = "قالون عن نافع (محوّل العدّ الآي)",
+        officialReference = "العدّ المدني الأخير لقالون مع عزل بسملة النمل (٢٧:٣٠) — النص المعروض حالياً برسم حفص لعدم توفر نسخة خط قالون منفصلة",
+        scriptNote = "تُعزل بسملة النمل (٢٧:٣٠) ويُطبَّق تحويل العدّ العكسي بين قالون وحفص في التلاوة والمرجع.",
         defaultReciterId = "dukali"
-    ),
-    WARSH_NAFI(
-        id = "warsh_nafi",
-        displayName = "ورش عن نافع (طريق الأزرق)",
-        shortName = "ورش - نافع",
-        editionName = "مصحف ورش برسم الضبط المغاربي",
-        officialReference = "وزارة الأوقاف والشؤون الإسلامية المغربية ومجمع الملك فهد",
-        scriptNote = "نقط الفاء تحتها والقاف بواحدة فوقها، وإظهار علامة الإمالة (التقليل) والتسهيل.",
-        useMaghrebiFont = true,
-        defaultReciterId = "husary_warsh"
-    ),
-    DURI_ABU_AMR(
-        id = "duri_abu_amr",
-        displayName = "الدوري عن أبي عمرو البصري",
-        shortName = "الدوري",
-        editionName = "مصحف الدوري عن أبي عمرو",
-        officialReference = "مجمع الملك فهد لطباعة المصحف الشريف - مصحف الدوري",
-        scriptNote = "إظهار الإمالات والأصول المعتمدة لرواية الدوري عن أبي عمرو البصري.",
-        useMaghrebiFont = false,
-        defaultReciterId = "husary"
-    ),
-    SUSI_ABU_AMR(
-        id = "susi_abu_amr",
-        displayName = "السوسي عن أبي عمرو البصري",
-        shortName = "السوسي",
-        editionName = "مصحف السوسي (الإدغام الكبير)",
-        officialReference = "مجمع الملك فهد / دار الصحابة في القراءات العشر",
-        scriptNote = "مراعاة أصول السوسي في الإدغام الكبير وإبدال الهمز الساكن.",
-        useMaghrebiFont = false,
-        defaultReciterId = "minshawi"
-    ),
-    SHUBA_ASIM(
-        id = "shuba_asim",
-        displayName = "شعبة عن عاصم الكوفي",
-        shortName = "شعبة - عاصم",
-        editionName = "مصحف شعبة عن عاصم",
-        officialReference = "مجمع الملك فهد / لجنة المصحف للقراءات المتواترة",
-        scriptNote = "مراعاة فُرش شعبة وإمالاته المخصوصة عن الإمام عاصم.",
-        useMaghrebiFont = false,
-        defaultReciterId = "husary"
     )
 }
 
 data class AudioReciter(
     val id: String,
     val name: String,
+    val riwayah: Riwayah,
     val riwayahLabel: String,
     val everyAyahFolder: String,
-    val style: String
+    val style: String,
+    val note: String? = null
 )
 
 data class SurahInfo(
@@ -102,7 +56,7 @@ data class SurahInfo(
     val nameArabic: String,
     val nameTransliteration: String,
     val ayahCount: Int,
-    val revelationType: String, // مكية / مدنية
+    val revelationType: String,
     val startPage: Int,
     val startJuz: Int,
     val startHizb: Int,
@@ -111,10 +65,10 @@ data class SurahInfo(
 
 enum class TajweedRule {
     NORMAL,
-    MADD,      // المدود - Soft Crimson
-    GHUNNAH,   // الغنة والإدغام والإخفاء - Emerald Green
-    QALQALAH,  // القلقلة - Royal Blue
-    SILENT     // حروف لا تُنطق - Gray
+    MADD,
+    GHUNNAH,
+    QALQALAH,
+    SILENT
 }
 
 data class AyahWord(
@@ -134,51 +88,35 @@ data class AyahItem(
     val riwayahNote: String? = null
 )
 
+/**
+ * Single-word meaning (غريب القرآن).
+ * When no verified source file exists, [meaning] must be "لا يوجد معنى موثق" and [source] must be null.
+ */
 data class WordMeaning(
     val normalizedWord: String,
     val displayWord: String,
     val meaning: String,
-    val source: String = "السراج في بيان غريب القرآن - د. محمد الخضيري"
-)
+    val source: String? = null
+) {
+    companion object {
+        const val UNDOCUMENTED_TEXT = "لا يوجد معنى موثق"
 
-data class MindMapSection(
-    val title: String,
-    val ayahRange: String,
-    val summary: String
-)
-
-data class SurahMindMap(
-    val surahNumber: Int,
-    val surahName: String,
-    val mainPurpose: String,
-    val revelationReason: String?,
-    val sections: List<MindMapSection>,
-    val referenceSource: String
-)
-
-data class MutashabihaVerse(
-    val surahNumber: Int,
-    val surahName: String,
-    val ayahNumber: Int,
-    val ayahText: String,
-    val highlightDiff: String
-)
-
-data class MutashabihaEntry(
-    val id: String,
-    val primarySurah: Int,
-    val primaryAyah: Int,
-    val similarVerses: List<MutashabihaVerse>,
-    val ruleExplanation: String,
-    val referenceSource: String
-)
+        fun undocumented(displayWord: String, normalized: String): WordMeaning {
+            return WordMeaning(
+                normalizedWord = normalized,
+                displayWord = displayWord,
+                meaning = UNDOCUMENTED_TEXT,
+                source = null
+            )
+        }
+    }
+}
 
 data class TafsirBook(
     val id: String,
     val title: String,
     val author: String,
-    val sizeMb: Int,
-    val apiTafsirId: Int,
+    val assetFileName: String,
     val description: String
 )
 
@@ -187,14 +125,9 @@ data class LibraryBookItem(
     val title: String,
     val author: String,
     val category: String,
-    val shamelaUrl: String,
+    val externalHttpsUrl: String,
     val description: String
 )
-
-enum class SttEngineMode(val label: String) {
-    LOCAL_ANDROID("محرك محلي فوري (Offline / Android STT)"),
-    GROQ_WHISPER("سحابي عالي الدقة (Groq Whisper large-v3)")
-}
 
 data class RecitationWordState(
     val word: String,
@@ -209,7 +142,7 @@ data class RecitationWordState(
 
 sealed interface PageLoadState {
     data object Loading : PageLoadState
-    data class Success(val ayahs: List<AyahItem>, val isFromCache: Boolean) : PageLoadState
+    data class Success(val layout: MushafPageLayout) : PageLoadState
     data class Error(val message: String) : PageLoadState
 }
 

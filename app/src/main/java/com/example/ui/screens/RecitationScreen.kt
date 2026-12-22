@@ -5,7 +5,6 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -37,7 +36,6 @@ import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -45,18 +43,17 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,9 +63,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -77,29 +76,26 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.core.content.ContextCompat
 import com.example.R
-import com.example.audio.ProxyConfig
 import com.example.audio.SpeechEngineState
 import com.example.data.QuranCatalogData
 import com.example.data.RecitationErrorEntity
-import com.example.data.SttEngineMode
-import com.example.data.UserPrefs
 import com.example.data.toEasternArabicDigits
 import com.example.ui.RecitationUiState
 import com.example.ui.components.AyahNumberBadge
 import com.example.ui.components.MushafOrnamentFrame
-import com.example.ui.theme.AmiriQuranFont
 import com.example.ui.theme.CorrectGreen
 import com.example.ui.theme.HintAmber
 import com.example.ui.theme.MistakeRed
 import com.example.ui.theme.WahyThemeExtras
+import com.example.ui.theme.rememberDigitalKhattFont
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RecitationScreen(
     uiState: RecitationUiState,
     speechState: SpeechEngineState,
-    userPrefs: UserPrefs,
     errors: List<RecitationErrorEntity>,
     onSelectPage: (Int) -> Unit,
     onToggleHideAyahs: () -> Unit,
@@ -110,17 +106,23 @@ fun RecitationScreen(
     onManualCheckText: (String) -> Unit,
     onDismissMutashabihaAlert: () -> Unit,
     onShowMistakesReport: (Boolean) -> Unit,
-    onShowSttSettings: (Boolean) -> Unit,
-    onSetSttMode: (SttEngineMode) -> Unit,
-    onSaveGroqKey: (String) -> Unit,
     onStartDrill: (RecitationErrorEntity) -> Unit,
     onResolveMistake: (Int) -> Unit,
     onClearMistakes: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val mushafFont = remember(context) { rememberDigitalKhattFont(context) }
     var showMicRationaleDialog by remember { mutableStateOf(false) }
     var micDeniedMessage by remember { mutableStateOf<String?>(null) }
+
+    // Subtle haptic feedback pulse whenever a word is confirmed or smart backtrack occurs
+    LaunchedEffect(uiState.hapticPulseId) {
+        if (uiState.hapticPulseId > 0) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -129,7 +131,7 @@ fun RecitationScreen(
             micDeniedMessage = null
             onToggleVoiceRecitation()
         } else {
-            micDeniedMessage = "تم رفض إذن الميكروفون. يمكنك تفعيله من إعدادات التطبيق أو استخدام زر المحاكاة أدناه للمعاينة."
+            micDeniedMessage = "تم رفض إذن الميكروفون. يمكنك تفعيله من إعدادات التطبيق أو استخدام المعاينة أدناه."
         }
     }
 
@@ -163,7 +165,7 @@ fun RecitationScreen(
         contentPadding = PaddingValues(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Atmospheric Sanctuary Hero Header
+        // Clean calm Hero Header (zero technical terms or codes)
         item {
             Box(
                 modifier = Modifier
@@ -197,43 +199,41 @@ fun RecitationScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "محرك التسميع الذكي",
+                                text = "التسميع الذكي",
                                 style = MaterialTheme.typography.titleLarge,
                                 color = Color(0xFFECE6D8)
                             )
                             Text(
-                                text = "سورة ${surahInfo.nameArabic} • ص ${uiState.selectedPage.toEasternArabicDigits()}",
+                                text = "سورة ${surahInfo.nameArabic} • صفحة ${uiState.selectedPage.toEasternArabicDigits()}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = Color(0xFFD7B66E)
                             )
                         }
-                        Row {
-                            IconButton(
-                                onClick = { onShowMistakesReport(true) },
-                                modifier = Modifier.testTag("recitation_mistakes_report_button")
-                            ) {
-                                Icon(Icons.Default.Analytics, contentDescription = "تقرير مواضع النسيان", tint = Color(0xFFD7B66E))
-                            }
-                            IconButton(
-                                onClick = { onShowSttSettings(true) },
-                                modifier = Modifier.testTag("recitation_stt_settings_button")
-                            ) {
-                                Icon(Icons.Default.Settings, contentDescription = "إعدادات محرك الصوت", tint = Color(0xFFECE6D8))
-                            }
+                        IconButton(
+                            onClick = { onShowMistakesReport(true) },
+                            modifier = Modifier.testTag("recitation_mistakes_report_button")
+                        ) {
+                            Icon(
+                                Icons.Default.Analytics,
+                                contentDescription = "تقرير مواضع النسيان",
+                                tint = Color(0xFFD7B66E)
+                            )
                         }
                     }
 
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = ProxyConfig.resolveEngineMode().labelAr,
+                                text = speechState.modeLabel,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFC2EEDC)
+                                color = Color(0xFFC2EEDC),
+                                modifier = Modifier.weight(1f)
                             )
                             Text(
                                 text = "${(progress * 100).toInt().toEasternArabicDigits()}٪",
@@ -255,23 +255,31 @@ fun RecitationScreen(
             }
         }
 
-        // Quick Page Selector Chips (Instant Offline Practice Pages)
+        // Quick Page Selector Chips
         item {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                listOf(1 to "الفاتحة", 2 to "البقرة", 42 to "آية الكرسي", 562 to "الملك", 603 to "الكافرون والنصر", 604 to "المعوذات").forEach { (p, label) ->
+                listOf(
+                    1 to "الفاتحة",
+                    2 to "البقرة",
+                    4 to "البقرة ٢:٢٣",
+                    518 to "سورة ق",
+                    562 to "الملك",
+                    604 to "المعوذات"
+                ).forEach { (p, label) ->
                     FilterChip(
                         selected = uiState.selectedPage == p,
                         onClick = { onSelectPage(p) },
-                        label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                        label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.testTag("recitation_page_chip_$p")
                     )
                 }
             }
         }
 
-        // Live Smart Mutashabihat Alert Banner
+        // Verified Mutashabihat Alert Banner
         item {
             AnimatedVisibility(visible = uiState.activeMutashabihaAlert != null) {
                 uiState.activeMutashabihaAlert?.let { alert ->
@@ -289,19 +297,20 @@ fun RecitationScreen(
                         ) {
                             Icon(
                                 Icons.Default.Warning,
-                                contentDescription = null,
+                                contentDescription = "تنبيه متشابهات",
                                 tint = WahyThemeExtras.tajweed.goldText,
                                 modifier = Modifier.size(22.dp)
                             )
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
-                                    text = "تنبيه متشابهات ذكي (آية ${alert.primaryAyah.toEasternArabicDigits()})",
+                                    text = "تنبيه متشابهات • سورة ${alert.sourceSurahName} (آية ${alert.sourceAyah.toEasternArabicDigits()} • ص ${alert.sourcePage.toEasternArabicDigits()})",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = WahyThemeExtras.tajweed.goldText
                                 )
                                 Text(
-                                    text = alert.ruleExplanation,
-                                    style = MaterialTheme.typography.labelSmall,
+                                    text = "﴿${alert.sourceExcerpt}﴾ • تكررت في ${alert.totalCount.toEasternArabicDigits()} مواضع",
+                                    fontFamily = mushafFont,
+                                    fontSize = 18.sp,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer
                                 )
                                 Text(
@@ -319,14 +328,14 @@ fun RecitationScreen(
             }
         }
 
-        // Stats Mini-Cards (First-Try / Mistakes / Hints)
+        // Stats Mini-Cards
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                RecitationStatPill("صحيح من أول مرة", uiState.correctFirstTryCount, CorrectGreen, Modifier.weight(1f))
-                RecitationStatPill("أخطاء", uiState.mistakesCount, MistakeRed, Modifier.weight(1f))
+                RecitationStatPill("إتقان فوري", uiState.correctFirstTryCount, CorrectGreen, Modifier.weight(1f))
+                RecitationStatPill("مواضع توقف", uiState.mistakesCount, MistakeRed, Modifier.weight(1f))
                 RecitationStatPill("تلميحات", uiState.hintsCount, HintAmber, Modifier.weight(1f))
             }
         }
@@ -366,64 +375,73 @@ fun RecitationScreen(
                         }
                     }
 
-                    grouped.forEach { (ayahNum, ayahWords) ->
-                        val peeking = uiState.peekAyahNumber == ayahNum
-                        FlowRow(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .pointerInput(ayahNum) {
-                                    detectTapGestures(
-                                        onPress = {
-                                            onPeekAyah(ayahNum)
-                                            tryAwaitRelease()
-                                            onPeekAyah(null)
-                                        }
-                                    )
-                                }
-                                .padding(vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            ayahWords.forEach { w ->
-                                val showWord = !uiState.hideAyahs || w.revealed || peeking
-                                val bgColor = when {
-                                    w.globalIndex == uiState.cursorIndex -> MaterialTheme.colorScheme.primaryContainer
-                                    w.hinted -> HintAmber.copy(alpha = 0.16f)
-                                    w.hadMistake -> MistakeRed.copy(alpha = 0.15f)
-                                    w.revealed -> CorrectGreen.copy(alpha = 0.10f)
-                                    else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
-                                }
-                                val textColor = when {
-                                    w.hinted -> HintAmber
-                                    w.hadMistake -> MistakeRed
-                                    w.revealed -> MaterialTheme.colorScheme.onBackground
-                                    else -> Color.Transparent
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(bgColor)
-                                        .border(
-                                            width = if (w.globalIndex == uiState.cursorIndex) 1.5.dp else 0.dp,
-                                            color = if (w.globalIndex == uiState.cursorIndex) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                            shape = RoundedCornerShape(8.dp)
+                    if (uiState.words.isEmpty()) {
+                        Text(
+                            text = "جارٍ تحميل كلمات الصفحة...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 16.dp)
+                        )
+                    } else {
+                        grouped.forEach { (ayahNum, ayahWords) ->
+                            val peeking = uiState.peekAyahNumber == ayahNum
+                            FlowRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .pointerInput(ayahNum) {
+                                        detectTapGestures(
+                                            onPress = {
+                                                onPeekAyah(ayahNum)
+                                                tryAwaitRelease()
+                                                onPeekAyah(null)
+                                            }
                                         )
-                                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                                ) {
-                                    Text(
-                                        text = if (showWord) w.word else "•••",
-                                        fontFamily = AmiriQuranFont,
-                                        fontSize = 22.sp,
-                                        color = if (showWord) textColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                                    )
+                                    }
+                                    .padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                ayahWords.forEach { w ->
+                                    val showWord = !uiState.hideAyahs || w.revealed || peeking
+                                    val bgColor = when {
+                                        w.globalIndex == uiState.cursorIndex -> MaterialTheme.colorScheme.primaryContainer
+                                        w.hinted -> HintAmber.copy(alpha = 0.16f)
+                                        w.hadMistake -> MistakeRed.copy(alpha = 0.15f)
+                                        w.revealed -> CorrectGreen.copy(alpha = 0.10f)
+                                        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+                                    }
+                                    val textColor = when {
+                                        w.hinted -> HintAmber
+                                        w.hadMistake -> MistakeRed
+                                        w.revealed -> MaterialTheme.colorScheme.onBackground
+                                        else -> MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f)
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(bgColor)
+                                            .border(
+                                                width = if (w.globalIndex == uiState.cursorIndex) 1.5.dp else 0.dp,
+                                                color = if (w.globalIndex == uiState.cursorIndex) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                                shape = RoundedCornerShape(8.dp)
+                                            )
+                                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    ) {
+                                        Text(
+                                            text = if (showWord) w.word else "•••",
+                                            fontFamily = mushafFont,
+                                            fontSize = 22.sp,
+                                            color = if (showWord) textColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                        )
+                                    }
                                 }
+                                AyahNumberBadge(number = ayahNum, modifier = Modifier.padding(top = 6.dp))
                             }
-                            AyahNumberBadge(number = ayahNum, modifier = Modifier.padding(top = 6.dp))
                         }
                     }
 
-                    if (uiState.sessionCompleted) {
+                    if (uiState.sessionCompleted && uiState.words.isNotEmpty()) {
                         Surface(
                             color = CorrectGreen.copy(alpha = 0.14f),
                             shape = RoundedCornerShape(14.dp),
@@ -440,7 +458,7 @@ fun RecitationScreen(
                                     color = CorrectGreen
                                 )
                                 Text(
-                                    text = "تم تسجيل الإنجاز في ورد اليوم وتحديث درجة الإتقان تلقائياً.",
+                                    text = "تم تسجيل الإنجاز في ورد اليوم وتحديث درجة الإتقان.",
                                     style = MaterialTheme.typography.labelMedium
                                 )
                                 if (uiState.selectedPage < 604) {
@@ -455,7 +473,7 @@ fun RecitationScreen(
             }
         }
 
-        // Primary Voice Control Dock + Hint Button
+        // Clean Voice Control Dock (no live spoken transcript card)
         item {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
@@ -469,23 +487,19 @@ fun RecitationScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    if (micDeniedMessage != null || speechState.errorMessage != null || uiState.lastSpokenFeedback.isNotBlank()) {
-                        val isError = micDeniedMessage != null || speechState.errorMessage != null
+                    if (micDeniedMessage != null || speechState.errorMessage != null) {
                         Text(
-                            text = micDeniedMessage ?: speechState.errorMessage ?: uiState.lastSpokenFeedback,
+                            text = micDeniedMessage ?: speechState.errorMessage.orEmpty(),
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (isError) MistakeRed else MaterialTheme.colorScheme.primary,
+                            color = MistakeRed,
                             textAlign = TextAlign.Center
                         )
-                    }
-
-                    if (speechState.isListening && speechState.partialText.isNotBlank()) {
+                    } else if (uiState.lastSpokenFeedback.isNotBlank()) {
                         Text(
-                            text = "يُسمع الآن: ${speechState.partialText}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = CorrectGreen,
-                            textAlign = TextAlign.Center,
-                            maxLines = 2
+                            text = uiState.lastSpokenFeedback,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            textAlign = TextAlign.Center
                         )
                     }
 
@@ -496,10 +510,14 @@ fun RecitationScreen(
                     ) {
                         OutlinedButton(
                             onClick = onRevealHint,
-                            enabled = !uiState.sessionCompleted,
+                            enabled = !uiState.sessionCompleted && uiState.words.isNotEmpty(),
                             modifier = Modifier.testTag("recitation_hint_button")
                         ) {
-                            Icon(Icons.Default.Lightbulb, contentDescription = stringResource(R.string.content_desc_hint), modifier = Modifier.size(18.dp))
+                            Icon(
+                                Icons.Default.Lightbulb,
+                                contentDescription = stringResource(R.string.content_desc_hint),
+                                modifier = Modifier.size(18.dp)
+                            )
                             Spacer(Modifier.width(6.dp))
                             Text("تلميح")
                         }
@@ -522,21 +540,19 @@ fun RecitationScreen(
                         }
                     }
 
-                    // Compact secondary simulation button for previewing or devices without speech services
                     TextButton(
                         onClick = onSimulateNextWord,
-                        enabled = !uiState.sessionCompleted,
+                        enabled = !uiState.sessionCompleted && uiState.words.isNotEmpty(),
                         modifier = Modifier.testTag("recitation_simulate_word_button")
                     ) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = "نطق الكلمة التالية (محاكاة)",
+                            text = "معاينة الكلمة التالية",
                             style = MaterialTheme.typography.labelMedium
                         )
                     }
 
-                    // Optional typed phrase check for silent testing or reviewing without microphone
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -545,7 +561,7 @@ fun RecitationScreen(
                         OutlinedTextField(
                             value = testInput,
                             onValueChange = { testInput = it },
-                            placeholder = { Text("أو اكتب الكلمات للمطابقة الفورية...", style = MaterialTheme.typography.labelMedium) },
+                            placeholder = { Text("اكتب كلمات للتحقق منها...", style = MaterialTheme.typography.labelMedium) },
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
@@ -560,7 +576,7 @@ fun RecitationScreen(
                             enabled = testInput.isNotBlank(),
                             modifier = Modifier.testTag("recitation_manual_submit")
                         ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = "فحص المطابقة", tint = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.Default.PlayArrow, contentDescription = "تحقق", tint = MaterialTheme.colorScheme.primary)
                         }
                     }
                 }
@@ -585,16 +601,6 @@ fun RecitationScreen(
                 micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             },
             onDismiss = { showMicRationaleDialog = false }
-        )
-    }
-
-    if (uiState.showSttSettingsDialog) {
-        SttEngineSettingsDialog(
-            currentMode = userPrefs.sttMode,
-            groqApiKey = userPrefs.groqApiKey,
-            onSelectMode = onSetSttMode,
-            onSaveGroqKey = onSaveGroqKey,
-            onDismiss = { onShowSttSettings(false) }
         )
     }
 }
@@ -629,13 +635,13 @@ private fun MicPermissionRationaleDialog(
                     )
                 }
                 Text(
-                    text = "إذن الميكروفون للتسميع التلقائي",
+                    text = "إذن الميكروفون للتسميع الصوتي",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.primary,
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "يستخدم «وحي ترتيل» الميكروفون للاستماع إلى تلاوتك باللغة العربية وكشف الكلمات المخفية تلقائياً دون الحاجة لأي مفاتيح أو إعدادات يدوية، ولا يتم تسجيل صوتك أو مشاركته.",
+                    text = "يستخدم «وحي ترتيل» الميكروفون للاستماع إلى تلاوتك باللغة العربية وكشف الكلمات المخفية تلقائياً دون أي مفاتيح أو إعدادات يدوية.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center
@@ -718,7 +724,7 @@ private fun MistakesReportDialog(
 
                 if (errors.isEmpty()) {
                     Text(
-                        "سجلك خالٍ من الأخطاء والتردد حالياً. بارك الله في حفظك وإتقانك!",
+                        "سجلك خالٍ من الأخطاء ومواضع التوقف حالياً.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = CorrectGreen,
                         modifier = Modifier.padding(vertical = 16.dp)
@@ -746,14 +752,14 @@ private fun MistakesReportDialog(
                                             color = if (err.resolved) CorrectGreen else MistakeRed
                                         )
                                         Text(
-                                            text = "${err.errorType} • المسموع: ${err.spokenText}",
+                                            text = err.errorType,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                     Row {
                                         IconButton(onClick = { onStartDrill(err) }) {
-                                            Icon(Icons.Default.PlayArrow, contentDescription = "بدء اختبار مخصص", tint = MaterialTheme.colorScheme.primary)
+                                            Icon(Icons.Default.PlayArrow, contentDescription = "مراجعة الموضع", tint = MaterialTheme.colorScheme.primary)
                                         }
                                         if (!err.resolved) {
                                             IconButton(onClick = { onResolve(err.id) }) {
@@ -768,56 +774,6 @@ private fun MistakesReportDialog(
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         TextButton(onClick = onClearAll) { Text("مسح السجل") }
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SttEngineSettingsDialog(
-    currentMode: SttEngineMode,
-    groqApiKey: String,
-    onSelectMode: (SttEngineMode) -> Unit,
-    onSaveGroqKey: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var keyDraft by remember { mutableStateOf(groqApiKey) }
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant
-        ) {
-            Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text("محرك التعرف الصوتي للتسميع", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-                SttEngineMode.entries.forEach { mode ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(selected = currentMode == mode, onClick = { onSelectMode(mode) })
-                        Text(mode.label, style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-                Text(
-                    "اختياري: أضف مفتاح Groq Whisper API (يُحفظ محلياً على جهازك فقط):",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedTextField(
-                    value = keyDraft,
-                    onValueChange = { keyDraft = it },
-                    placeholder = { Text("gsk_...") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = onDismiss) { Text("إلغاء") }
-                    Button(onClick = { onSaveGroqKey(keyDraft) }) { Text("حفظ الإعدادات") }
                 }
             }
         }

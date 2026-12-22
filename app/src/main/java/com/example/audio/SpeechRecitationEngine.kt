@@ -2,6 +2,8 @@ package com.example.audio
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -11,71 +13,66 @@ import android.speech.SpeechRecognizer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONObject
-import java.util.concurrent.TimeUnit
 
 data class SpeechEngineState(
     val isListening: Boolean = false,
     val isAvailable: Boolean = true,
-    val partialText: String = "",
-    val finalText: String = "",
-    val activeMode: ProxyConfig.EngineMode = ProxyConfig.resolveEngineMode(),
+    val isOfflinePreferred: Boolean = true,
+    val modeLabel: String = "الاستماع الصوتي المحلي",
     val errorMessage: String? = null
 )
 
 /**
- * Hybrid automatic Arabic speech recognition engine:
- * 1) Default (when ProxyConfig.RECITATION_ENDPOINT is blank): uses Android's built-in
- *    SpeechRecognizer (ar-SA) with a continuous listening loop forwarding partial and final
- *    results live into ArabicFuzzyMatcher — zero API keys or manual setup required.
- * 2) When ProxyConfig.RECITATION_ENDPOINT is configured: routes automatically through it.
+ * Local-only Arabic speech recognition engine using Android's built-in SpeechRecognizer
+ * with EXTRA_PARTIAL_RESULTS, onPartialResults streaming, automatic EXTRA_PREFER_OFFLINE
+ * based on NET_CAPABILITY_VALIDATED, continuous auto-restart on silence, and forgetfulness callbacks.
  */
 class SpeechRecitationEngine(private val context: Context) {
     private var recognizer: SpeechRecognizer? = null
     private var keepRestarting: Boolean = false
-    private var activePreferOffline: Boolean = true
-    private var onRecognizedWords: ((String, Boolean) -> Unit)? = null
+    private var onRecognizedWords: ((text: String, isFinal: Boolean) -> Unit)? = null
+    private var onSilenceDetected: (() -> Unit)? = null
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .build()
 
     private val restartRunnable = Runnable {
         if (keepRestarting) {
-            launchRecognizerIntent(activePreferOffline)
+            launchRecognizerIntent()
         }
     }
 
     private val _state = MutableStateFlow(
         SpeechEngineState(
             isAvailable = SpeechRecognizer.isRecognitionAvailable(context),
-            activeMode = ProxyConfig.resolveEngineMode()
+            isOfflinePreferred = !hasValidatedInternet()
         )
     )
     val state: StateFlow<SpeechEngineState> = _state.asStateFlow()
 
+    private fun hasValidatedInternet(): Boolean {
+        return runCatching {
+            val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
+            val activeNetwork = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(activeNetwork) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        }.getOrDefault(false)
+    }
+
     fun startListening(
         continuous: Boolean,
-        preferOffline: Boolean = true,
-        onWords: (text: String, isFinal: Boolean) -> Unit
+        onWords: (text: String, isFinal: Boolean) -> Unit,
+        onSilence: (() -> Unit)? = null
     ) {
-        val mode = ProxyConfig.resolveEngineMode()
         keepRestarting = continuous
-        activePreferOffline = preferOffline
         onRecognizedWords = onWords
+        onSilenceDetected = onSilence
 
-        _state.value = _state.value.copy(activeMode = mode, errorMessage = null)
+        _state.value = _state.value.copy(errorMessage = null)
 
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             _state.value = _state.value.copy(
                 isAvailable = false,
                 isListening = false,
-                errorMessage = "خدمة التعرف الصوتي غير متوفرة على هذا الجهاز. يمكنك استخدام زر «نطق الكلمة التالية (محاكاة)» للمعاينة."
+                errorMessage = "خدمة التعرف الصوتي غير متوفرة على هذا الجهاز حالياً."
             )
             return
         }
@@ -86,67 +83,42 @@ class SpeechRecitationEngine(private val context: Context) {
                     setRecognitionListener(createListener())
                 }
             }
-            launchRecognizerIntent(preferOffline)
+            launchRecognizerIntent()
         }
     }
 
-    private fun launchRecognizerIntent(preferOffline: Boolean) {
+    private fun launchRecognizerIntent() {
         mainHandler.removeCallbacks(restartRunnable)
+        val preferOffline = !hasValidatedInternet()
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-SA")
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ar-SA")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-            if (preferOffline) {
-                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-            }
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOffline)
         }
-        _state.value = _state.value.copy(isListening = true, errorMessage = null)
+        _state.value = _state.value.copy(
+            isListening = true,
+            isOfflinePreferred = preferOffline,
+            modeLabel = if (preferOffline) "الاستماع الصوتي (دون إنترنت)" else "الاستماع الصوتي الذكي",
+            errorMessage = null
+        )
         runCatching {
             recognizer?.startListening(intent)
-        }.onFailure { err ->
+        }.onFailure {
             _state.value = _state.value.copy(
                 isListening = false,
-                errorMessage = "تعذر تشغيل الميكروفون تلقائياً: ${err.localizedMessage ?: "خطأ غير معروف"}"
+                errorMessage = "تعذر تشغيل الميكروفون. يرجى المحاولة مرة أخرى."
             )
             keepRestarting = false
         }
     }
 
-    private fun scheduleRestart(delayMs: Long = 220L) {
+    private fun scheduleRestart(delayMs: Long = 200L) {
         if (!keepRestarting) return
         mainHandler.removeCallbacks(restartRunnable)
         mainHandler.postDelayed(restartRunnable, delayMs)
-    }
-
-    private fun dispatchRecognizedText(rawText: String, isFinal: Boolean) {
-        if (ProxyConfig.isUsingLocalRecognizer()) {
-            onRecognizedWords?.invoke(rawText, isFinal)
-        } else {
-            // Optional remote proxy forwarding off the main thread when ProxyConfig.RECITATION_ENDPOINT is set
-            Thread {
-                val normalizedText = forwardToProxyIfConfigured(rawText)
-                mainHandler.post { onRecognizedWords?.invoke(normalizedText, isFinal) }
-            }.start()
-        }
-    }
-
-    private fun forwardToProxyIfConfigured(transcript: String): String {
-        val endpoint = ProxyConfig.RECITATION_ENDPOINT.trim()
-        if (endpoint.isEmpty()) return transcript
-        return runCatching {
-            val payload = JSONObject().put("text", transcript).put("language", "ar-SA").toString()
-            val req = Request.Builder()
-                .url(endpoint)
-                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
-                .build()
-            httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return transcript
-                val body = resp.body?.string().orEmpty()
-                JSONObject(body).optString("text").ifBlank { transcript }
-            }
-        }.getOrDefault(transcript)
     }
 
     private fun createListener(): RecognitionListener = object : RecognitionListener {
@@ -165,14 +137,16 @@ class SpeechRecitationEngine(private val context: Context) {
         }
 
         override fun onError(error: Int) {
-            // Seamless restart on normal silence/no-match/busy in continuous recitation mode
+            if (error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT || error == SpeechRecognizer.ERROR_NO_MATCH) {
+                onSilenceDetected?.invoke()
+            }
             if (keepRestarting && (
                     error == SpeechRecognizer.ERROR_NO_MATCH ||
                         error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
                         error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
                     )
             ) {
-                val delay = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 450L else 220L
+                val delay = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 420L else 200L
                 scheduleRestart(delay)
                 return
             }
@@ -182,8 +156,8 @@ class SpeechRecitationEngine(private val context: Context) {
                 SpeechRecognizer.ERROR_NO_MATCH -> "لم يُسمع صوت واضح، حاول القراءة بصوت أوضح."
                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "انتهت مهلة الانتظار الصوتية."
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "يرجى السماح بصلاحية الميكروفون لتفعيل التسميع الصوتي."
-                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "تأكد من الاتصال أو فعّل حزمة اللغة العربية دون إنترنت."
-                else -> "حدث خلل مؤقت في محرك الصوت ($error)."
+                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "تعذر الاتصال بخدمة الصوت، تأكد من تنزيل حزمة اللغة العربية."
+                else -> "حدث خلل مؤقت في الاستماع الصوتي."
             }
             keepRestarting = false
             _state.value = _state.value.copy(isListening = false, errorMessage = msg)
@@ -192,8 +166,9 @@ class SpeechRecitationEngine(private val context: Context) {
         override fun onResults(results: Bundle?) {
             val best = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
             if (best.isNotBlank()) {
-                _state.value = _state.value.copy(finalText = best, partialText = best)
-                dispatchRecognizedText(best, true)
+                onRecognizedWords?.invoke(best, true)
+            } else {
+                onSilenceDetected?.invoke()
             }
             if (keepRestarting) {
                 scheduleRestart(180L)
@@ -205,8 +180,7 @@ class SpeechRecitationEngine(private val context: Context) {
         override fun onPartialResults(partialResults: Bundle?) {
             val best = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
             if (best.isNotBlank()) {
-                _state.value = _state.value.copy(partialText = best)
-                dispatchRecognizedText(best, false)
+                onRecognizedWords?.invoke(best, false)
             }
         }
 

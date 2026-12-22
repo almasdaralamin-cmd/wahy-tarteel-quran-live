@@ -1,10 +1,6 @@
 package com.example.ui.screens
 
-import android.annotation.SuppressLint
 import android.net.Uri
-import android.webkit.WebResourceRequest
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -29,17 +25,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -61,9 +55,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
-import com.example.data.DownloadedItemEntity
 import com.example.data.QuranCatalogData
 import com.example.data.Riwayah
 import com.example.data.toEasternArabicDigits
@@ -72,37 +64,28 @@ import com.example.ui.components.NativePdfReaderScreen
 import com.example.ui.theme.CorrectGreen
 import com.example.ui.theme.WahyThemeExtras
 
+private data class LocalResourceCardItem(
+    val id: String,
+    val title: String,
+    val description: String
+)
+
 @Composable
 fun LibraryScreen(
     uiState: LibraryUiState,
-    downloadedItems: List<DownloadedItemEntity>,
-    onDownloadItem: (key: String, category: String, title: String, sizeMb: Int) -> Unit,
-    onDeleteDownload: (String) -> Unit,
-    onOpenShamela: (url: String, title: String) -> Unit,
-    onCloseShamela: () -> Unit,
+    totalMutashabihatPhrases: Int,
+    onOpenExternalBook: (url: String, title: String) -> Unit,
     onOpenPdf: (Uri, String) -> Unit,
     onClosePdf: () -> Unit,
     onClearMessage: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // Handle secondary full-screen views (Built-in Shamela WebView or PDF Reader)
     if (uiState.activePdfUri != null) {
         BackHandler { onClosePdf() }
         NativePdfReaderScreen(
             uri = uiState.activePdfUri,
-            title = uiState.activePdfTitle ?: "قارئ PDF",
+            title = uiState.activePdfTitle ?: "قارئ الكتب",
             onClose = onClosePdf,
-            modifier = modifier
-        )
-        return
-    }
-
-    if (uiState.activeWebUrl != null) {
-        BackHandler { onCloseShamela() }
-        ShamelaWebBrowserView(
-            url = uiState.activeWebUrl,
-            title = uiState.activeWebTitle ?: "المكتبة الشاملة",
-            onClose = onCloseShamela,
             modifier = modifier
         )
         return
@@ -112,14 +95,52 @@ fun LibraryScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            onOpenPdf(uri, "كتاب PDF محلي")
+            onOpenPdf(uri, "كتاب محلي")
         }
     }
 
+    val localResources = remember(totalMutashabihatPhrases) {
+        listOf(
+            LocalResourceCardItem(
+                id = "layout_1421",
+                title = "تخطيط مصحف المدينة النبوية ١٤٢١هـ",
+                description = "تخطيط كامل من ١٥ سطراً للصفحات (١–٦٠٤) مع تحديد السطر المركزي وإطار اسم السورة والبسملة."
+            ),
+            LocalResourceCardItem(
+                id = "uthmani_text",
+                title = "نص الرسم العثماني الموثق",
+                description = "كلمات القرآن الكريم كاملة بالرسم العثماني دون أي تعديل أو جلب خارجي."
+            ),
+            LocalResourceCardItem(
+                id = "mushaf_font",
+                title = "خط مصحف المدينة المعتمد",
+                description = "خط قرآني مخصص مطابق لتوزيع الأسطر والكلمات في الطبعة النبوية."
+            ),
+            LocalResourceCardItem(
+                id = "tafsir_muyassar",
+                title = "التفسير الميسر",
+                description = "مرجع محلي موثق كامل ومتاح للقراءة دون إنترنت."
+            ),
+            LocalResourceCardItem(
+                id = "tafsir_mukhtasar",
+                title = "المختصر في تفسير القرآن الكريم",
+                description = "مرجع محلي موثق كامل ومتاح للقراءة دون إنترنت."
+            ),
+            LocalResourceCardItem(
+                id = "mutashabihat_index",
+                title = "فهرس المتشابهات اللفظية",
+                description = "يضم ${totalMutashabihatPhrases.toEasternArabicDigits()} عبارة متشابهة مربوطة بمواضعها الرسمية وأرقام الصفحات والآيات."
+            ),
+            LocalResourceCardItem(
+                id = "mutashabihat_map",
+                title = "دليل ربط الآيات بالمتشابهات",
+                description = "يربط الآيات بمواضعها المتشابهة الموثقة فقط دون أي إضافات غير مسندة."
+            )
+        )
+    }
+
     var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("المصاحف والتلاوات", "التفاسير المحلية", "الشاملة وPDF")
-    val totalUsedMb = downloadedItems.sumOf { it.sizeMb }
-    val downloadedMap = remember(downloadedItems) { downloadedItems.associateBy { it.itemKey } }
+    val tabs = listOf("المصادر المحلية", "القراء والتفاسير", "مراجع خارجية")
 
     LazyColumn(
         modifier = modifier
@@ -158,7 +179,7 @@ fun LibraryScreen(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = "المكتبة القرآنية والشرعية الشاملة",
+                        text = "المكتبة المحلية والمصادر الموثقة",
                         style = MaterialTheme.typography.titleLarge,
                         color = Color(0xFFFAF6EE)
                     )
@@ -173,7 +194,7 @@ fun LibraryScreen(
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "المساحة المستخدمة دون إنترنت: ${totalUsedMb.toEasternArabicDigits()} ميجابايت",
+                            text = "سبعة مصادر رسمية مدمجة تعمل دون إنترنت",
                             style = MaterialTheme.typography.labelMedium,
                             color = Color(0xFFD7B66E)
                         )
@@ -194,7 +215,12 @@ fun LibraryScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(uiState.libraryMessage, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Text(
+                            text = uiState.libraryMessage,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.weight(1f)
+                        )
                         IconButton(onClick = onClearMessage) {
                             Icon(Icons.Default.Close, contentDescription = "إغلاق", modifier = Modifier.size(18.dp))
                         }
@@ -213,102 +239,139 @@ fun LibraryScreen(
                     Tab(
                         selected = selectedTab == idx,
                         onClick = { selectedTab = idx },
-                        text = { Text(title, style = MaterialTheme.typography.labelSmall) }
+                        text = { Text(title, style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.testTag("library_tab_$idx")
                     )
                 }
             }
         }
 
         when (selectedTab) {
-            // Tab 0: Mushaf Editions (604 pages) & Audio Reciters
             0 -> {
                 item {
                     Text(
-                        "طبعات المصاحف الكاملة (٦٠٤ صفحات دون إنترنت)",
+                        text = "الروايات المعتمدة",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
                 items(Riwayah.entries) { riwayah ->
-                    val key = "mushaf_${riwayah.id}"
-                    val sizeMb = if (riwayah.useMaghrebiFont) 68 else 54
-                    DownloadRowCard(
+                    InfoStatusCard(
                         title = riwayah.displayName,
-                        subtitle = riwayah.officialReference,
-                        sizeMb = sizeMb,
-                        itemKey = key,
-                        isDownloaded = downloadedMap.containsKey(key),
-                        downloadingProgress = uiState.downloadingKeys[key],
-                        onDownload = { onDownloadItem(key, "mushaf", riwayah.shortName, sizeMb) },
-                        onDelete = { onDeleteDownload(key) }
+                        subtitle = "${riwayah.scriptNote}\n${riwayah.officialReference}",
+                        badge = "مفعّلة"
                     )
                 }
-
                 item {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(4.dp))
                     Text(
-                        "التلاوات الصوتية الكاملة (EveryAyah)",
+                        text = "المصادر الرسمية المدمجة",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
-                items(QuranCatalogData.allReciters) { reciter ->
-                    val key = "audio_${reciter.id}"
-                    val sizeMb = 420
-                    DownloadRowCard(
-                        title = reciter.name,
-                        subtitle = "${reciter.riwayahLabel} • ${reciter.style}",
-                        sizeMb = sizeMb,
-                        itemKey = key,
-                        isDownloaded = downloadedMap.containsKey(key),
-                        downloadingProgress = uiState.downloadingKeys[key],
-                        onDownload = { onDownloadItem(key, "audio", reciter.name, sizeMb) },
-                        onDelete = { onDeleteDownload(key) }
+                items(localResources, key = { it.id }) { resource ->
+                    InfoStatusCard(
+                        title = resource.title,
+                        subtitle = resource.description,
+                        badge = "محلي"
                     )
                 }
             }
 
-            // Tab 1: Offline Local Tafsir JSON Library
             1 -> {
                 item {
                     Text(
-                        "مكتبة التفاسير المحلية (JSON - بدون إنترنت)",
+                        text = "القراء المعتمدون فقط (حفص + قالون)",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
-                items(QuranCatalogData.tafsirBooks) { book ->
-                    val key = "tafsir_${book.id}"
-                    DownloadRowCard(
+                items(QuranCatalogData.allReciters, key = { it.id }) { reciter ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.GraphicEq,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(reciter.name, style = MaterialTheme.typography.labelLarge)
+                                Text(
+                                    text = "${reciter.riwayahLabel} • ${reciter.style}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = WahyThemeExtras.tajweed.goldText
+                                )
+                                if (!reciter.note.isNullOrBlank()) {
+                                    Text(
+                                        text = reciter.note,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "التفاسير الموثقة المدمجة",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                items(QuranCatalogData.tafsirBooks, key = { it.id }) { book ->
+                    InfoStatusCard(
                         title = book.title,
                         subtitle = "${book.author}\n${book.description}",
-                        sizeMb = book.sizeMb,
-                        itemKey = key,
-                        isDownloaded = downloadedMap.containsKey(key),
-                        downloadingProgress = uiState.downloadingKeys[key],
-                        onDownload = { onDownloadItem(key, "tafsir", book.title, book.sizeMb) },
-                        onDelete = { onDeleteDownload(key) }
+                        badge = "مدمج"
                     )
                 }
             }
 
-            // Tab 2: Al-Maktaba Al-Shamela WebView + Zero-permission PDF Reader
             2 -> {
+                item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "تُفتح جميع الروابط الخارجية الموثقة عبر متصفح الجهاز الآمن فقط دون عرضها داخل التطبيق.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
                 item {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Button(
-                            onClick = { onOpenShamela("https://shamela.ws/", "المكتبة الشاملة") },
+                            onClick = { onOpenExternalBook("https://shamela.ws/", "المكتبة الشاملة") },
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("library_open_shamela_button"),
                             shape = RoundedCornerShape(14.dp)
                         ) {
-                            Icon(Icons.Default.Language, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("تصفح الشاملة")
+                            Text("فتح الشاملة")
                         }
                         OutlinedButton(
                             onClick = { pdfPickerLauncher.launch(arrayOf("application/pdf")) },
@@ -319,26 +382,27 @@ fun LibraryScreen(
                         ) {
                             Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("فتح كتاب PDF")
+                            Text("فتح كتاب محلي")
                         }
                     }
                 }
 
                 item {
                     Text(
-                        "أمهات كتب المتشابهات وعلوم القرآن في الشاملة",
+                        text = "مراجع علوم القرآن والمتشابهات",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
-                items(QuranCatalogData.shamelaBooks) { book ->
+                items(QuranCatalogData.shamelaBooks, key = { it.id }) { book ->
                     Surface(
                         color = MaterialTheme.colorScheme.surface,
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
-                            .clickable { onOpenShamela(book.shamelaUrl, book.title) }
+                            .clickable { onOpenExternalBook(book.externalHttpsUrl, book.title) }
+                            .testTag("library_book_${book.id}")
                     ) {
                         Row(
                             modifier = Modifier.padding(14.dp),
@@ -372,6 +436,12 @@ fun LibraryScreen(
                                     maxLines = 2
                                 )
                             }
+                            Icon(
+                                Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = "فتح في المتصفح الخارجي",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 }
@@ -381,15 +451,10 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun DownloadRowCard(
+private fun InfoStatusCard(
     title: String,
     subtitle: String,
-    sizeMb: Int,
-    itemKey: String,
-    isDownloaded: Boolean,
-    downloadingProgress: Int?,
-    onDownload: () -> Unit,
-    onDelete: () -> Unit
+    badge: String
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -398,109 +463,30 @@ private fun DownloadRowCard(
             .fillMaxWidth()
             .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(title, style = MaterialTheme.typography.labelLarge)
-                    Text(
-                        subtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        "الحجم التقريبي: ${sizeMb.toEasternArabicDigits()} م.ب",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = WahyThemeExtras.tajweed.goldText
-                    )
-                }
-
-                when {
-                    isDownloaded -> Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.CheckCircle, contentDescription = "تم التحميل", tint = CorrectGreen)
-                        IconButton(onClick = onDelete) {
-                            Icon(Icons.Default.Delete, contentDescription = "حذف لتوفير المساحة", tint = MaterialTheme.colorScheme.error)
-                        }
-                    }
-                    downloadingProgress != null -> Text(
-                        text = "${downloadingProgress.toEasternArabicDigits()}٪",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    else -> IconButton(
-                        onClick = onDownload,
-                        modifier = Modifier.testTag("download_$itemKey")
-                    ) {
-                        Icon(Icons.Default.Download, contentDescription = "تحميل بدون إنترنت", tint = MaterialTheme.colorScheme.primary)
-                    }
-                }
-            }
-
-            if (downloadingProgress != null) {
-                LinearProgressIndicator(
-                    progress = { downloadingProgress / 100f },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(5.dp)
-                        .clip(RoundedCornerShape(3.dp))
+        Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                Icons.Default.CheckCircle,
+                contentDescription = badge,
+                tint = CorrectGreen,
+                modifier = Modifier.size(20.dp)
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(title, style = MaterialTheme.typography.labelLarge)
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            Text(
+                text = badge,
+                style = MaterialTheme.typography.labelSmall,
+                color = CorrectGreen
+            )
         }
-    }
-}
-
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-private fun ShamelaWebBrowserView(
-    url: String,
-    title: String,
-    onClose: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(modifier = modifier.fillMaxSize()) {
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 2.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = onClose,
-                    modifier = Modifier.testTag("shamela_close_button")
-                ) {
-                    Icon(Icons.Default.Close, contentDescription = "إغلاق متصفح الشاملة")
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                    Text("المكتبة الشاملة (shamela.ws)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                }
-            }
-        }
-
-        AndroidView(
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.allowFileAccess = false
-                    webViewClient = object : WebViewClient() {
-                        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                            val scheme = request?.url?.scheme?.lowercase()
-                            return scheme != "https" && scheme != "http"
-                        }
-                    }
-                    loadUrl(url)
-                }
-            },
-            modifier = Modifier.fillMaxSize()
-        )
     }
 }

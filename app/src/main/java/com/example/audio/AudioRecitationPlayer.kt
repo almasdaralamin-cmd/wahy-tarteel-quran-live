@@ -3,7 +3,8 @@ package com.example.audio
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import com.example.data.AudioReciter
-import com.example.data.QuranNetworkClient
+import com.example.data.Riwayah
+import com.example.data.SafeUrls
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -63,7 +64,8 @@ class AudioRecitationPlayer {
     }
 
     private fun startStream(surahNumber: Int, ayahNumber: Int, reciter: AudioReciter) {
-        val url = QuranNetworkClient.buildEveryAyahUrl(reciter.everyAyahFolder, surahNumber, ayahNumber)
+        val isQalun = reciter.riwayah == Riwayah.QALUN_NAFI
+        val url = SafeUrls.buildEveryAyahUrl(reciter.everyAyahFolder, surahNumber, ayahNumber, isQalun = isQalun)
         try {
             val mp = MediaPlayer().apply {
                 setAudioAttributes(

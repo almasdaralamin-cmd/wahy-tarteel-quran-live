@@ -14,13 +14,11 @@ private val Context.dataStore by preferencesDataStore(name = "wahy_tarteel_prefs
 
 data class UserPrefs(
     val darkMode: Boolean = false,
-    val tajweedEnabled: Boolean = true,
-    val riwayahId: String = Riwayah.HAFS_MADINAH.id,
+    val tajweedEnabled: Boolean = false,
+    val riwayahId: String = Riwayah.HAFS_1421.id,
     val reciterId: String = "husary",
     val fontScale: Float = 1.0f,
     val lastPage: Int = 1,
-    val sttMode: SttEngineMode = SttEngineMode.LOCAL_ANDROID,
-    val groqApiKey: String = "",
     val selectedTafsirId: String = "muyassar"
 )
 
@@ -32,23 +30,26 @@ class PreferencesManager(private val context: Context) {
         val RECITER_ID = stringPreferencesKey("reciter_id")
         val FONT_SCALE = floatPreferencesKey("font_scale")
         val LAST_PAGE = intPreferencesKey("last_page")
-        val STT_MODE = stringPreferencesKey("stt_mode")
-        val GROQ_API_KEY = stringPreferencesKey("groq_api_key")
         val SELECTED_TAFSIR_ID = stringPreferencesKey("selected_tafsir_id")
     }
 
     val userPrefs: Flow<UserPrefs> = context.dataStore.data.map { prefs ->
-        val modeStr = prefs[Keys.STT_MODE] ?: SttEngineMode.LOCAL_ANDROID.name
+        val rawRiwayah = prefs[Keys.RIWAYAH_ID] ?: Riwayah.HAFS_1421.id
+        val safeRiwayah = Riwayah.entries.firstOrNull { it.id == rawRiwayah } ?: Riwayah.HAFS_1421
+        val rawReciter = prefs[Keys.RECITER_ID] ?: safeRiwayah.defaultReciterId
+        val safeReciter = QuranCatalogData.allReciters.firstOrNull { it.id == rawReciter }?.id
+            ?: safeRiwayah.defaultReciterId
+        val rawTafsir = prefs[Keys.SELECTED_TAFSIR_ID] ?: "muyassar"
+        val safeTafsir = if (rawTafsir == "mukhtasar") "mukhtasar" else "muyassar"
+
         UserPrefs(
             darkMode = prefs[Keys.DARK_MODE] ?: false,
-            tajweedEnabled = prefs[Keys.TAJWEED_ENABLED] ?: true,
-            riwayahId = prefs[Keys.RIWAYAH_ID] ?: Riwayah.HAFS_MADINAH.id,
-            reciterId = prefs[Keys.RECITER_ID] ?: "husary",
+            tajweedEnabled = prefs[Keys.TAJWEED_ENABLED] ?: false,
+            riwayahId = safeRiwayah.id,
+            reciterId = safeReciter,
             fontScale = prefs[Keys.FONT_SCALE] ?: 1.0f,
-            lastPage = prefs[Keys.LAST_PAGE] ?: 1,
-            sttMode = runCatching { SttEngineMode.valueOf(modeStr) }.getOrDefault(SttEngineMode.LOCAL_ANDROID),
-            groqApiKey = prefs[Keys.GROQ_API_KEY].orEmpty(),
-            selectedTafsirId = prefs[Keys.SELECTED_TAFSIR_ID] ?: "muyassar"
+            lastPage = (prefs[Keys.LAST_PAGE] ?: 1).coerceIn(1, 604),
+            selectedTafsirId = safeTafsir
         )
     }
 
@@ -68,26 +69,20 @@ class PreferencesManager(private val context: Context) {
     }
 
     suspend fun setReciter(reciterId: String) {
-        context.dataStore.edit { it[Keys.RECITER_ID] = reciterId }
+        val safe = QuranCatalogData.allReciters.firstOrNull { it.id == reciterId }?.id ?: "husary"
+        context.dataStore.edit { it[Keys.RECITER_ID] = safe }
     }
 
     suspend fun setFontScale(scale: Float) {
-        context.dataStore.edit { it[Keys.FONT_SCALE] = scale.coerceIn(0.8f, 1.5f) }
+        context.dataStore.edit { it[Keys.FONT_SCALE] = scale.coerceIn(0.85f, 1.35f) }
     }
 
     suspend fun setLastPage(page: Int) {
         context.dataStore.edit { it[Keys.LAST_PAGE] = page.coerceIn(1, 604) }
     }
 
-    suspend fun setSttMode(mode: SttEngineMode) {
-        context.dataStore.edit { it[Keys.STT_MODE] = mode.name }
-    }
-
-    suspend fun setGroqApiKey(key: String) {
-        context.dataStore.edit { it[Keys.GROQ_API_KEY] = key.trim() }
-    }
-
     suspend fun setSelectedTafsir(id: String) {
-        context.dataStore.edit { it[Keys.SELECTED_TAFSIR_ID] = id }
+        val safe = if (id == "mukhtasar") "mukhtasar" else "muyassar"
+        context.dataStore.edit { it[Keys.SELECTED_TAFSIR_ID] = safe }
     }
 }

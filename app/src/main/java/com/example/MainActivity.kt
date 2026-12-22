@@ -76,12 +76,10 @@ private fun WahyTarteelAppRoot(viewModel: MainViewModel) {
     val recitationErrors by viewModel.recitationErrors.collectAsStateWithLifecycle()
     val wirdGoals by viewModel.wirdGoals.collectAsStateWithLifecycle()
     val dailyStats by viewModel.dailyStats.collectAsStateWithLifecycle()
-    val downloadedItems by viewModel.downloadedItems.collectAsStateWithLifecycle()
 
     val hideBottomBar = (currentTab == AppTab.MUSHAF && mushafState.fullScreenReading) ||
-        (currentTab == AppTab.LIBRARY && (libraryState.activeWebUrl != null || libraryState.activePdfUri != null))
+        (currentTab == AppTab.LIBRARY && libraryState.activePdfUri != null)
 
-    // Return to Mushaf tab when pressing back on other primary tabs
     BackHandler(enabled = currentTab != AppTab.MUSHAF && !hideBottomBar) {
         viewModel.selectTab(AppTab.MUSHAF)
     }
@@ -149,8 +147,8 @@ private fun WahyTarteelAppRoot(viewModel: MainViewModel) {
                     onToggleTajweed = viewModel::toggleTajweed,
                     onCycleFontScale = {
                         val next = when {
-                            userPrefs.fontScale < 1.05f -> 1.15f
-                            userPrefs.fontScale < 1.25f -> 1.3f
+                            userPrefs.fontScale < 1.02f -> 1.12f
+                            userPrefs.fontScale < 1.18f -> 1.24f
                             else -> 0.92f
                         }
                         viewModel.setFontScale(next)
@@ -158,16 +156,18 @@ private fun WahyTarteelAppRoot(viewModel: MainViewModel) {
                     onPageChange = viewModel::loadMushafPage,
                     onWordTap = viewModel::onWordTapped,
                     onAyahTap = viewModel::openAyahActions,
-                    onOpenMindMap = viewModel::openSurahMindMap,
+                    onShowOverflowSheet = viewModel::setShowOverflowSheet,
+                    onShowQuickReviewSheet = viewModel::setShowQuickReviewSheet,
                     onOpenIndex = { viewModel.setShowIndexSheet(!mushafState.showIndexSheet) },
                     onOpenRiwayahPicker = { viewModel.setShowRiwayahSheet(!mushafState.showRiwayahSheet) },
+                    onSelectReciter = viewModel::selectReciter,
                     onDismissWordMeaning = viewModel::dismissWordMeaning,
                     onDismissAyahActions = viewModel::dismissAyahActions,
-                    onDismissMindMap = viewModel::dismissMindMap,
                     onOpenMutashabihat = viewModel::openMutashabihat,
                     onDismissMutashabihat = viewModel::dismissMutashabihat,
                     onOpenMutashabihatDictionary = { viewModel.setShowMutashabihatDictionary(true) },
                     onDismissMutashabihatDictionary = { viewModel.setShowMutashabihatDictionary(false) },
+                    onSearchMutashabihatDictionary = viewModel::searchMutashabihatDictionary,
                     onOpenTafsir = { ayah -> viewModel.openTafsir(ayah) },
                     onOpenTafsirWithBook = viewModel::openTafsir,
                     onDismissTafsir = viewModel::dismissTafsir,
@@ -197,7 +197,6 @@ private fun WahyTarteelAppRoot(viewModel: MainViewModel) {
                 AppTab.RECITATION -> RecitationScreen(
                     uiState = recitationState,
                     speechState = speechState,
-                    userPrefs = userPrefs,
                     errors = recitationErrors,
                     onSelectPage = viewModel::loadRecitationPage,
                     onToggleHideAyahs = viewModel::toggleHideAyahs,
@@ -205,12 +204,9 @@ private fun WahyTarteelAppRoot(viewModel: MainViewModel) {
                     onToggleVoiceRecitation = viewModel::toggleVoiceRecitation,
                     onSimulateNextWord = viewModel::simulateNextWord,
                     onRevealHint = viewModel::revealHintWord,
-                    onManualCheckText = viewModel::processSpokenTranscript,
+                    onManualCheckText = viewModel::processPartialTranscript,
                     onDismissMutashabihaAlert = viewModel::dismissMutashabihaAlert,
                     onShowMistakesReport = viewModel::setShowMistakesReport,
-                    onShowSttSettings = viewModel::setShowSttSettings,
-                    onSetSttMode = viewModel::setSttMode,
-                    onSaveGroqKey = viewModel::saveGroqApiKey,
                     onStartDrill = viewModel::startDrillFromMistake,
                     onResolveMistake = viewModel::resolveMistake,
                     onClearMistakes = viewModel::clearAllMistakes
@@ -226,11 +222,8 @@ private fun WahyTarteelAppRoot(viewModel: MainViewModel) {
 
                 AppTab.LIBRARY -> LibraryScreen(
                     uiState = libraryState,
-                    downloadedItems = downloadedItems,
-                    onDownloadItem = viewModel::startDownloadItem,
-                    onDeleteDownload = viewModel::deleteDownloadItem,
-                    onOpenShamela = viewModel::openShamelaBrowser,
-                    onCloseShamela = viewModel::closeShamelaBrowser,
+                    totalMutashabihatPhrases = mushafState.mutashabihatTotalCount,
+                    onOpenExternalBook = viewModel::openExternalHttpsBook,
                     onOpenPdf = viewModel::openPdfDocument,
                     onClosePdf = viewModel::closePdfDocument,
                     onClearMessage = viewModel::clearLibraryMessage

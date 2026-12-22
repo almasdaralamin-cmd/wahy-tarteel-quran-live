@@ -1,5 +1,6 @@
 package com.example.ui.theme
 
+import android.content.Context
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -7,13 +8,42 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.AssetDatabaseHelper
 
-// Bundled static Arabic Quranic & UI font families (installed locally via font-util)
+// Bundled static Arabic Quranic & UI font families
 val AmiriQuranFont = FontFamily(Font(R.font.amiri_quran, FontWeight.Normal))
 val AmiriFont = FontFamily(Font(R.font.amiri, FontWeight.Normal))
 val ScheherazadeFont = FontFamily(Font(R.font.scheherazade_new, FontWeight.Normal))
 val CairoFont = FontFamily(Font(R.font.cairo, FontWeight.Normal))
 val NotoNaskhFont = FontFamily(Font(R.font.noto_naskh_arabic, FontWeight.Normal))
+
+@Volatile
+private var cachedDigitalKhattFont: FontFamily? = null
+
+/**
+ * Loads the official Madinah 1421 AH Mushaf font (DigitalKhattQuranicV1.otf)
+ * directly from app/src/main/assets/, falling back safely only if asset loading fails
+ * in a non-asset test harness.
+ */
+fun rememberDigitalKhattFont(context: Context): FontFamily {
+    cachedDigitalKhattFont?.let { return it }
+    val loaded = runCatching {
+        val assetExists = context.assets.list("")?.contains(AssetDatabaseHelper.FONT_ASSET_NAME) == true
+        if (assetExists) {
+            FontFamily(
+                Font(
+                    path = AssetDatabaseHelper.FONT_ASSET_NAME,
+                    assetManager = context.assets,
+                    weight = FontWeight.Normal
+                )
+            )
+        } else {
+            AmiriQuranFont
+        }
+    }.getOrElse { AmiriQuranFont }
+    cachedDigitalKhattFont = loaded
+    return loaded
+}
 
 val WahyTypography = Typography(
     displayLarge = TextStyle(

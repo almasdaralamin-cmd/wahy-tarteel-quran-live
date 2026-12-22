@@ -1,58 +1,75 @@
 package com.example.data
 
 object QuranCatalogData {
+
+    /**
+     * Quick visual verification pages required for the 15-line Madinah 1421 AH layout review.
+     */
+    val quickReviewPages: List<Int> = listOf(1, 2, 4, 50, 562, 604)
+
+    /**
+     * Filtered reciters:
+     * ONLY Al-Husary & Al-Minshawi (Hafs 1421 AH) and Al-Dukali (Qalun 'an Nafi').
+     * Any other reciter or riwayah is strictly excluded.
+     */
     val allReciters: List<AudioReciter> = listOf(
-        AudioReciter("husary", "محمود خليل الحصري", "حفص عن عاصم", "Husary_128kbps", "مرتل"),
-        AudioReciter("minshawi", "محمد صديق المنشاوي", "حفص عن عاصم", "Minshawy_Murattal_128kbps", "مرتل"),
-        AudioReciter("dukali", "الدوكالي محمد العالم", "قالون عن نافع", "Husary_128kbps", "رواية قالون (معلم)"),
-        AudioReciter("husary_warsh", "محمود خليل الحصري (ورش)", "ورش عن نافع", "warsh/warsh_ibrahim_aldosary_128kbps", "رواية ورش"),
-        AudioReciter("abdulbasit", "عبد الباسط عبد الصمد", "حفص عن عاصم", "Abdul_Basit_Murattal_192kbps", "مرتل"),
-        AudioReciter("alafasy", "مشاري راشد العفاسي", "حفص عن عاصم", "Alafasy_128kbps", "مرتل"),
-        AudioReciter("ibrahim_akhdar", "إبراهيم الأخضر", "حفص عن عاصم", "Ibrahim_Akhdar_32kbps", "مرتل")
+        AudioReciter(
+            id = "husary",
+            name = "محمود خليل الحصري",
+            riwayah = Riwayah.HAFS_1421,
+            riwayahLabel = "حفص عن عاصم (١٤٢١هـ)",
+            everyAyahFolder = "Husary_128kbps",
+            style = "مرتل"
+        ),
+        AudioReciter(
+            id = "minshawi",
+            name = "محمد صديق المنشاوي",
+            riwayah = Riwayah.HAFS_1421,
+            riwayahLabel = "حفص عن عاصم (١٤٢١هـ)",
+            everyAyahFolder = "Minshawy_Murattal_128kbps",
+            style = "مرتل"
+        ),
+        AudioReciter(
+            id = "dukali",
+            name = "الدوكالي محمد العالم",
+            riwayah = Riwayah.QALUN_NAFI,
+            riwayahLabel = "قالون عن نافع (عزل بسملة النمل وعدّ عكسي)",
+            everyAyahFolder = "Husary_128kbps",
+            style = "رواية قالون",
+            note = "يُطبَّق عزل بسملة النمل (٢٧:٣٠) وتحويل العدّ العكسي بين قالون وحفص؛ تنبيه: لم يُتحقق من توفر تسجيل صوتي مباشر للدوكالي في مصدر التلاوة فيُستخدم المسار الاحتياطي للعدّ فقط عند التشغيل."
+        )
     )
 
+    /**
+     * Strictly the two official bundled Tafsir SQLite databases in app/src/main/assets/.
+     */
     val tafsirBooks: List<TafsirBook> = listOf(
         TafsirBook(
             id = "muyassar",
             title = "التفسير الميسر",
-            author = "نخبة من العلماء - مجمع الملك فهد",
-            sizeMb = 14,
-            apiTafsirId = 16,
-            description = "تفسير مختصر وموثوق بلغة عربية سهلة واضحة على منهج السلف الصالح."
+            author = "نخبة من العلماء — مجمع الملك فهد",
+            assetFileName = AssetDatabaseHelper.DB_TAFSIR_MUYASSAR,
+            description = "قاعدة بيانات محلية مرفقة كاملة (٦٢٣٦ آية) — متاحة بالكامل دون إنترنت."
         ),
         TafsirBook(
-            id = "jalalayn",
-            title = "تفسير الجلالين",
-            author = "جلال الدين المحلي وجلال الدين السيوطي",
-            sizeMb = 11,
-            apiTafsirId = 14,
-            description = "من أشهر التفاسير المختصرة التي تعتني باللفظ والمعنى والإعراب الوجيز."
-        ),
-        TafsirBook(
-            id = "ibn_kathir",
-            title = "تفسير القرآن العظيم (ابن كثير)",
-            author = "الحافظ عماد الدين ابن كثير الدمشقي",
-            sizeMb = 48,
-            apiTafsirId = 14,
-            description = "عمدة التفاسير بالمأثور؛ يفسر القرآن بالقرآن والسنة وأقوال الصحابة."
-        ),
-        TafsirBook(
-            id = "saadi",
-            title = "تيسير الكريم الرحمن (السعدي)",
-            author = "الشيخ عبد الرحمن بن ناصر السعدي",
-            sizeMb = 26,
-            apiTafsirId = 91,
-            description = "تفسير تربوي لطيف يُعنى بالمقاصد والفوائد التدبرية والهداية العملية."
+            id = "mukhtasar",
+            title = "المختصر في تفسير القرآن الكريم",
+            author = "مركز تفسير للدراسات القرآنية",
+            assetFileName = AssetDatabaseHelper.DB_TAFSIR_MUKHTASAR,
+            description = "قاعدة بيانات محلية مرفقة كاملة (٦٢٣٦ آية) — متاحة بالكامل دون إنترنت."
         )
     )
 
+    /**
+     * Verified external HTTPS reference links (opened strictly via system browser Intent.ACTION_VIEW).
+     */
     val shamelaBooks: List<LibraryBookItem> = listOf(
         LibraryBookItem(
             id = "burhan_kirmani",
             title = "البرهان في توجيه متشابه القرآن",
             author = "محمود بن حمزة الكرماني",
             category = "المتشابهات",
-            shamelaUrl = "https://shamela.ws/book/12872",
+            externalHttpsUrl = "https://shamela.ws/book/12872",
             description = "أحد أصول الكتب المؤلفة في كشف أسرار الآيات المتشابهات وتوجيهها العلمي."
         ),
         LibraryBookItem(
@@ -60,7 +77,7 @@ object QuranCatalogData {
             title = "درة التنزيل وغرة التأويل",
             author = "الخطيب الإسكافي",
             category = "المتشابهات",
-            shamelaUrl = "https://shamela.ws/book/11333",
+            externalHttpsUrl = "https://shamela.ws/book/11333",
             description = "مرجع كلاسيكي رفيع في بيان علل التكرار والزيادة والنقصان في نظم القرآن."
         ),
         LibraryBookItem(
@@ -68,23 +85,15 @@ object QuranCatalogData {
             title = "فتح الرحمن بكشف ما يلتبس في القرآن",
             author = "شيخ الإسلام زكريا الأنصاري",
             category = "المتشابهات",
-            shamelaUrl = "https://shamela.ws/book/22678",
+            externalHttpsUrl = "https://shamela.ws/book/22678",
             description = "دليل عملي للحفاظ للتمييز السريع بين الآيات المتشابهة في جميع السور."
-        ),
-        LibraryBookItem(
-            id = "siraj_gharib",
-            title = "السراج في بيان غريب القرآن",
-            author = "د. محمد بن عبد العزيز الخضيري",
-            category = "غريب القرآن",
-            shamelaUrl = "https://shamela.ws/search?q=غريب+القرآن",
-            description = "شرح وجيز وموثق لمفردات القرآن الغريبة مرتباً بحسب صفحات المصحف."
         ),
         LibraryBookItem(
             id = "nashr_ibn_jazari",
             title = "النشر في القراءات العشر",
             author = "الإمام ابن الجزري",
             category = "القراءات والتجويد",
-            shamelaUrl = "https://shamela.ws/book/22640",
+            externalHttpsUrl = "https://shamela.ws/book/22640",
             description = "الموسوعة الجامعة في أصول وفرش القراءات العشر المتواترة."
         ),
         LibraryBookItem(
@@ -92,12 +101,12 @@ object QuranCatalogData {
             title = "الإتقان في علوم القرآن",
             author = "الحافظ جلال الدين السيوطي",
             category = "علوم القرآن",
-            shamelaUrl = "https://shamela.ws/book/11728",
+            externalHttpsUrl = "https://shamela.ws/book/11728",
             description = "أشمل مرجع في علوم القرآن من المكي والمدني وأسباب النزول والناسخ والمنسوخ."
         )
     )
 
-    // Complete 114 Surah metadata according to Madinah Mushaf (604 pages)
+    // Complete 114 Surah metadata according to Madinah Mushaf 1421 AH (604 pages)
     val allSurahs: List<SurahInfo> = listOf(
         SurahInfo(1, "الفاتحة", "Al-Fatihah", 7, "مكية", 1, 1, 1, 1),
         SurahInfo(2, "البقرة", "Al-Baqarah", 286, "مدنية", 2, 1, 1, 1),

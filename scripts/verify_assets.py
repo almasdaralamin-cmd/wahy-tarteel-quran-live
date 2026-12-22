@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """
-Verifies bundled Android assets, Arabic fonts, launcher icons, permissions,
-and automatic zero-config SpeechRecognizer recitation setup.
+Verifies all 7 official bundled assets, adaptive launcher icons, AndroidManifest
+security flags, local SpeechRecognizer partial-results + dynamic offline check,
+Dispatchers.Default matching, Huruf Muqatta'at mapping, and absence of prohibited
+legacy tokens or raw filenames in UI strings.
 """
 import pathlib
 import sys
@@ -19,31 +21,40 @@ def check_exists(rel_path: str, errors: list[str]) -> None:
 def main() -> int:
     errors: list[str] = []
 
-    # 1. Bundled Arabic fonts
-    for font in [
-        "app/src/main/res/font/amiri_quran.ttf",
-        "app/src/main/res/font/amiri.ttf",
-        "app/src/main/res/font/scheherazade_new.ttf",
-        "app/src/main/res/font/cairo.ttf",
-        "app/src/main/res/font/noto_naskh_arabic.ttf",
+    # 1. All 7 official bundled assets
+    for asset in [
+        "app/src/main/assets/digital-khatt-15-lines.db",
+        "app/src/main/assets/digital-khatt-v2.db",
+        "app/src/main/assets/DigitalKhattQuranicV1.otf",
+        "app/src/main/assets/ar-tafsir-muyassar.db",
+        "app/src/main/assets/arabic-al-mukhtasar-in-interpreting-the-noble-quran.db",
+        "app/src/main/assets/phrases.json",
+        "app/src/main/assets/phrase_verses.json",
     ]:
-        check_exists(font, errors)
+        check_exists(asset, errors)
 
-    # 2. Generated artwork drawables
-    for drawable in [
-        "app/src/main/res/drawable/ic_app_logo.jpg",
-        "app/src/main/res/drawable/img_islamic_pattern_banner.jpg",
-        "app/src/main/res/drawable/img_library_header.jpg",
-        "app/src/main/res/drawable/img_recitation_sanctuary.jpg",
+    # 2. Adaptive & raster launcher icons across densities
+    for icon_xml in [
+        "app/src/main/res/drawable/ic_launcher_background.xml",
+        "app/src/main/res/drawable/ic_launcher_foreground.xml",
+        "app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml",
+        "app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml",
     ]:
-        check_exists(drawable, errors)
+        check_exists(icon_xml, errors)
 
-    # 3. Adaptive & raster launcher icons across densities
     for density in ["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"]:
         check_exists(f"app/src/main/res/mipmap-{density}/ic_launcher.png", errors)
         check_exists(f"app/src/main/res/mipmap-{density}/ic_launcher_round.png", errors)
 
-    # 4. AndroidManifest.xml declares RECORD_AUDIO
+    # Verify Islamic icon palette in drawable XMLs
+    bg_xml = (ROOT / "app/src/main/res/drawable/ic_launcher_background.xml").read_text(encoding="utf-8")
+    fg_xml = (ROOT / "app/src/main/res/drawable/ic_launcher_foreground.xml").read_text(encoding="utf-8")
+    if "#14452F" not in bg_xml:
+        errors.append("ic_launcher_background.xml missing emerald green #14452F")
+    if "#D4AF37" not in fg_xml or "#FAF6EE" not in fg_xml:
+        errors.append("ic_launcher_foreground.xml missing gold #D4AF37 or cream #FAF6EE")
+
+    # 3. AndroidManifest.xml declares RECORD_AUDIO, ACCESS_NETWORK_STATE and disables cleartext traffic
     manifest_path = ROOT / "app/src/main/AndroidManifest.xml"
     if not manifest_path.exists():
         errors.append("Missing app/src/main/AndroidManifest.xml")
@@ -55,41 +66,94 @@ def main() -> int:
             el.attrib.get(f"{{{ns['android']}}}name")
             for el in root_el.findall("uses-permission")
         }
-        if "android.permission.RECORD_AUDIO" not in permissions:
-            errors.append("AndroidManifest.xml is missing android.permission.RECORD_AUDIO")
+        for perm in ["android.permission.RECORD_AUDIO", "android.permission.ACCESS_NETWORK_STATE"]:
+            if perm not in permissions:
+                errors.append(f"AndroidManifest.xml is missing {perm}")
 
-    # 5. ProxyConfig & SpeechRecitationEngine automatic zero-config checks
-    proxy_path = ROOT / "app/src/main/java/com/example/audio/ProxyConfig.kt"
-    if not proxy_path.exists():
-        errors.append("Missing ProxyConfig.kt")
-    else:
-        proxy_src = proxy_path.read_text(encoding="utf-8")
-        if 'const val RECITATION_ENDPOINT: String = ""' not in proxy_src:
-            errors.append("ProxyConfig.RECITATION_ENDPOINT must default to empty string for auto local STT")
+        app_el = root_el.find("application")
+        cleartext = app_el.attrib.get(f"{{{ns['android']}}}usesCleartextTraffic") if app_el is not None else None
+        if cleartext != "false":
+            errors.append('AndroidManifest.xml must set android:usesCleartextTraffic="false"')
 
+    # 4. Removed legacy files must not exist
+    for forbidden_file in [
+        "app/src/main/java/com/example/audio/ProxyConfig.kt",
+        "app/src/main/java/com/example/data/QuranApiClient.kt",
+        "app/src/main/java/com/example/data/QuranContentData.kt",
+    ]:
+        if (ROOT / forbidden_file).exists():
+            errors.append(f"Forbidden legacy file still exists: {forbidden_file}")
+
+    # 5. SpeechRecitationEngine checks
     engine_path = ROOT / "app/src/main/java/com/example/audio/SpeechRecitationEngine.kt"
-    if not engine_path.exists():
-        errors.append("Missing SpeechRecitationEngine.kt")
-    else:
-        engine_src = engine_path.read_text(encoding="utf-8")
-        for token in [
-            "SpeechRecognizer",
-            '"ar-SA"',
-            "EXTRA_PARTIAL_RESULTS",
-            "onPartialResults",
-            "onResults",
-            "ProxyConfig.resolveEngineMode",
-        ]:
-            if token not in engine_src:
-                errors.append(f"SpeechRecitationEngine.kt missing required token: {token}")
+    engine_src = engine_path.read_text(encoding="utf-8")
+    for token in [
+        "SpeechRecognizer",
+        "EXTRA_PARTIAL_RESULTS",
+        "onPartialResults",
+        "onResults",
+        "EXTRA_PREFER_OFFLINE",
+        "NET_CAPABILITY_VALIDATED",
+    ]:
+        if token not in engine_src:
+            errors.append(f"SpeechRecitationEngine.kt missing required token: {token}")
+
+    # 6. ArabicFuzzyMatcher & RealTimeRecitationTracker checks
+    matcher_src = (ROOT / "app/src/main/java/com/example/audio/ArabicFuzzyMatcher.kt").read_text(encoding="utf-8")
+    for token in ["0.75f", "قاف", "صاد", "نون", "كهيعص", "عسق", "طسم"]:
+        if token not in matcher_src:
+            errors.append(f"ArabicFuzzyMatcher.kt missing required token: {token}")
+
+    tracker_src = (ROOT / "app/src/main/java/com/example/audio/RealTimeRecitationTracker.kt").read_text(encoding="utf-8")
+    if "DEFAULT_WINDOW_SIZE = 5" not in tracker_src:
+        errors.append("RealTimeRecitationTracker.kt must use DEFAULT_WINDOW_SIZE = 5")
+    if "trySmartBacktrackInCurrentAyah" not in tracker_src:
+        errors.append("RealTimeRecitationTracker.kt missing Smart Backtrack")
+
+    # 7. MainViewModel checks (Dispatchers.Default)
+    vm_src = (ROOT / "app/src/main/java/com/example/ui/MainViewModel.kt").read_text(encoding="utf-8")
+    if "Dispatchers.Default" not in vm_src:
+        errors.append("MainViewModel.kt must run voice matching on Dispatchers.Default")
+
+    # 8. Scan app/src/main/java for prohibited tokens
+    forbidden_tokens = [
+        "api.quran.com",
+        "Alafasy_128kbps",
+        "alafasy",
+        "groqApiKey",
+        "GROQ_WHISPER",
+        "ProxyConfig",
+        "WebView(",
+        "WebViewClient",
+    ]
+    for kt_file in (ROOT / "app/src/main/java").rglob("*.kt"):
+        text = kt_file.read_text(encoding="utf-8")
+        for token in forbidden_tokens:
+            if token.lower() in text.lower():
+                errors.append(f"Forbidden token '{token}' found in {kt_file.relative_to(ROOT)}")
+
+    # 9. Verify no raw technical filenames/codes leak into UI screens
+    ui_forbidden = [
+        "digital-khatt",
+        "DigitalKhattQuranicV1",
+        "phrases.json",
+        "phrase_verses.json",
+        "SpeechRecognizer",
+        "ar-SA",
+    ]
+    for ui_file in (ROOT / "app/src/main/java/com/example/ui/screens").rglob("*.kt"):
+        text = ui_file.read_text(encoding="utf-8")
+        for token in ui_forbidden:
+            if token in text:
+                errors.append(f"Technical string '{token}' leaked into UI file {ui_file.relative_to(ROOT)}")
 
     if errors:
-        print("Asset verification FAILED:")
+        print("Asset & policy verification FAILED:")
         for e in errors:
             print(f" - {e}")
         return 1
 
-    print("Asset & recitation configuration verification PASSED (100%).")
+    print("All 7 official assets, UI cleanliness, icons, SpeechRecognizer, and smart matcher checks PASSED.")
     return 0
 
 
